@@ -2,12 +2,14 @@
 
 ## 架构与优先级
 
-- 桌面端使用 Go / MyGo native desktop，MyGo 锁定 v0.10.0，Go 最低版本为 1.27.3。
+- 桌面端使用 Go / MyGo native desktop，MyGo 锁定 v0.11.1，Go 最低版本为 1.27.3。
 - 项目按 `gui/core/server` 分层：`gui/app` 实现原生页面，`gui/desktop` 管理内核与桌面服务，`core` 负责订阅解析、组合及存储；`server` 是独立 HTTP 服务入口，目前提供健康检查骨架，职责定位为云端组合订阅计算。
 - Desktop 直接调用本地服务，通过 HTTP client 访问 sing-box Clash API。
 - 当前处于复刻阶段，聚焦 Windows、页面还原和主要功能。优先 MyGo 自带组件，保持清晰、精简的代码结构；验证范围与改动匹配。
 - Windows 程序和 setup 均通过 MyGo build 产出。
 - Desktop Open 将配置与数据目录解析为绝对路径，内核启动切换工作目录后仍使用完整的程序和配置路径。
+- 内核下载：release 信息缓存 1 小时，设置页“检查更新”强制刷新；安装包缓存在数据目录 `tmp/` 并按大小复用，命中仍校验 sha256；下载在后台执行并显示百分比，下载前确认；32 位 ARM 资产名为 armv7。
+- 配置目录按条目存放：`profiles/<id>.json` 与 `templates/<id>.json`，`app-config.json` 只存端口、语言、主题；系统代理开关、当前订阅和更新时间写入数据目录的 `app-runtime.json`。内容未变化的文件跳过写入。
 
 ## 界面约定
 

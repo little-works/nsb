@@ -38,6 +38,9 @@ type Manager struct {
 	Progress                 DownloadProgress
 	lastPoll                 time.Time
 	lastUpload, lastDownload float64
+	releaseMu                sync.Mutex
+	releaseTag               string
+	releaseAt                time.Time
 }
 
 func Open(configDir, dataDir string) (*Manager, error) {
@@ -411,8 +414,38 @@ func (m *Manager) replaceKernel(ctx context.Context, install func() error) error
 	}
 	return err
 }
+
+// LatestKernelVersion caches the release tag for an hour to keep repeated views off the API.
+func (m *Manager) LatestKernelVersion(ctx context.Context) (string, error) {
+	return m.latestKernelRelease(ctx, false)
+}
+
+// RefreshLatestKernelVersion bypasses the cache after the user asks for a check.
+func (m *Manager) RefreshLatestKernelVersion(ctx context.Context) (string, error) {
+	return m.latestKernelRelease(ctx, true)
+}
+
+func (m *Manager) latestKernelRelease(ctx context.Context, refresh bool) (string, error) {
+	m.releaseMu.Lock()
+	defer m.releaseMu.Unlock()
+	if !refresh && m.releaseTag != "" && time.Since(m.releaseAt) < time.Hour {
+		return m.releaseTag, nil
+	}
+	release, e := LatestRelease(ctx)
+	if e != nil {
+		return "", e
+	}
+	m.releaseTag, m.releaseAt = release.Tag, time.Now()
+	return release.Tag, nil
+}
 func (m *Manager) Download(ctx context.Context) error {
-	return m.replaceKernel(ctx, func() error { return m.kernel.Download(ctx, &m.Progress) })
+	m.Progress.Downloaded.Store(0)
+	m.Progress.Total.Store(0)
+	binary, e := m.kernel.fetchBinary(ctx, &m.Progress)
+	if e != nil {
+		return e
+	}
+	return m.replaceKernel(ctx, func() error { return m.kernel.Install(ctx, binary) })
 }
 func (m *Manager) ImportKernel(ctx context.Context, path string) error {
 	f, err := os.Open(path)

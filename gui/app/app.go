@@ -56,6 +56,8 @@ type App struct {
 	themeChoice, languageChoice   int
 	profileFilter, templateFilter string
 	logLevels                     logSelection
+	latestKernel, latestKernelErr string
+	kernelDownloading             bool
 }
 
 func appVersion() string {
@@ -143,6 +145,7 @@ func (a *App) Run() error {
 			}()
 		})
 		a.startWorkers()
+		a.loadLatestKernel(false)
 		a.run(func() (string, error) {
 			a.manager.ReadVersion(a.ctx)
 			c := a.manager.Config()
@@ -187,6 +190,67 @@ func (a *App) run(work func() (string, error), done func(string)) {
 					done(value)
 				}
 			}
+		})
+	}()
+}
+
+// loadLatestKernel refreshes the release tag shown in the kernel settings.
+func (a *App) loadLatestKernel(refresh bool) {
+	a.workers.Add(1)
+	go func() {
+		defer a.workers.Done()
+		var tag string
+		var e error
+		if refresh {
+			tag, e = a.manager.RefreshLatestKernelVersion(a.ctx)
+		} else {
+			tag, e = a.manager.LatestKernelVersion(a.ctx)
+		}
+		a.window.Update(func() {
+			if e != nil {
+				a.latestKernelErr = e.Error()
+				return
+			}
+			a.latestKernel, a.latestKernelErr = tag, ""
+		})
+	}()
+}
+
+// downloadKernel installs the latest release in the background so the window stays usable.
+func (a *App) downloadKernel() {
+	if a.busy || a.kernelDownloading || a.quitting {
+		return
+	}
+	r, e := mygo.Dialog.Message(mygo.MessageOptions{
+		Parent:        a.window,
+		Type:          mygo.MessageQuestion,
+		Message:       a.t("Download and replace the sing-box kernel?", "下载并替换 sing-box 内核？"),
+		Buttons:       []string{a.t("Cancel", "取消"), a.t("Download", "下载")},
+		DefaultButton: 0,
+		CancelButton:  0,
+	})
+	if e != nil {
+		a.status = e.Error()
+		return
+	}
+	if r.Button != 1 {
+		return
+	}
+	a.kernelDownloading = true
+	a.progress = ""
+	a.workers.Add(1)
+	go func() {
+		defer a.workers.Done()
+		err := a.manager.Download(a.ctx)
+		a.window.Update(func() {
+			a.kernelDownloading = false
+			a.progress = ""
+			if err != nil {
+				a.status = err.Error()
+				return
+			}
+			a.status = a.t("Kernel updated", "内核已更新")
+			a.loadLatestKernel(true)
 		})
 	}()
 }

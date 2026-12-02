@@ -12,9 +12,9 @@ go test ./...
 go tool mygo vet .
 ```
 
-`mise run dev` 执行 `go tool mygo dev .`，代码变化后自动重编译并重启应用。开发模式通过 `mygo.IsDev()` 判断，使用 `gui/dev-config` 和 `gui/dev-data`；生产构建读取 `~/.config/nsb/app-config.json` 和 `~/.nsb`。可通过 `--dev` 覆盖开发模式，或通过 `--config-dir`、`--data-dir` 指定隔离目录。
+`mise run dev` 执行 `go tool mygo dev .`，代码变化后自动重编译并重启应用。开发模式通过 `mygo.IsDev()` 判断，使用 `gui/dev-config` 和 `gui/dev-data`；生产构建读取 `~/.config/nsb`（`profiles/`、`templates/`）和 `~/.nsb`。可通过 `--dev` 覆盖开发模式，或通过 `--config-dir`、`--data-dir` 指定隔离目录。
 
-应用包含代理、订阅、模板、日志、连接、设置六个页面，支持内核下载与本地导入、测速、托盘、自启动、系统代理和定时更新。关闭窗口隐藏到托盘，通过托盘退出。代码编辑使用 MyGo 原生代码编辑器，支持语法高亮、行号和查找。系统代理配置支持 Windows。
+应用包含代理、订阅、模板、日志、连接、设置六个页面，支持内核下载与本地导入、测速、托盘、自启动、系统代理和定时更新。GitHub 请求自动附带 `GITHUB_TOKEN` 环境变量以提升接口配额。关闭窗口隐藏到托盘，通过托盘退出。代码编辑使用 MyGo 原生代码编辑器，支持语法高亮、行号和查找。系统代理配置支持 Windows。
 
 ## 代码结构
 
@@ -26,7 +26,7 @@ go tool mygo vet .
 
 ## 数据与配置
 
-数据导入导出使用 portable data v1 格式，可在设置页面操作。首次改写已有配置前保存 `.pre-go.bak`，文件通过原子替换写入；读取损坏配置时显示错误并保留原文件。
+数据导入导出使用 portable data v1 格式，可在设置页面操作。配置按条目存放在 `profiles/<id>.json` 和 `templates/<id>.json`；`app-config.json` 只保存端口、语言、主题。系统代理开关、当前订阅和更新时间写入 `~/.nsb/app-runtime.json`。内容未变化的文件跳过写入。文件通过原子替换写入；读取损坏配置时显示错误并保留原文件。
 
 导入按名称覆盖匹配条目并保留已有 ID；无效条目跳过并显示报告。订阅支持 Clash、sing-box JSONC 和 VLESS / Hysteria2 / AnyTLS / TUIC 分享链接。多来源按编辑器顺序组合，可上移、下移来源。
 

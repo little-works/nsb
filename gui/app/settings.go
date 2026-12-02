@@ -11,12 +11,17 @@ import (
 )
 
 func preference(c *ui.Context, title, description string, control func()) {
+	preferenceContent(c, title, func() {
+		if description != "" {
+			muted(c, description).Wrap()
+		}
+	}, control)
+}
+func preferenceContent(c *ui.Context, title string, description, control func()) {
 	ui.Row(c).FillWidth().Gap(24).AlignItems(ui.Center).Padding(2, 0).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(6).Children(func() {
 			ui.Text(c, title).FontSize(14).FontWeight(500)
-			if description != "" {
-				muted(c, description).Wrap()
-			}
+			description()
 		})
 		control()
 	})
@@ -80,21 +85,34 @@ func (a *App) settingsView(c *ui.Context) {
 			panel(c).Children(func() {
 				section(c, icons["kernel"], a.t("sing-box kernel", "sing-box 内核"))
 				ui.Divider(c)
-				preference(c, a.t("Kernel version", "内核版本"), func() string {
-					version := strings.Split(a.snapshot.Version, "\n")[0]
-					if !strings.HasPrefix(version, "sing-box") {
-						return a.t("Not installed yet", "尚未安装内核")
-					}
-					return version
-				}(), func() {
+				preferenceContent(c, a.t("Kernel version", "内核版本"), func() {
+					installed := a.installedKernelVersion()
+					ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+						if installed == "" {
+							muted(c, a.t("Not installed yet", "尚未安装内核"))
+						} else {
+							muted(c, a.t("Current ", "当前 ")+installed)
+						}
+						latest := strings.TrimPrefix(a.latestKernel, "v")
+						switch {
+						case latest != "" && installed != "" && latest != installed:
+							ui.Text(c, a.t("Latest ", "最新 ")+latest).FontSize(12).TextColor(c.Theme().Accent)
+						case latest != "":
+							muted(c, a.t("Latest ", "最新 ")+latest)
+						case a.latestKernelErr != "":
+							muted(c, a.t("Latest version unavailable", "最新版本获取失败"))
+						}
+						if a.kernelDownloading && a.progress != "" {
+							muted(c, a.progress)
+						}
+					})
+				}, func() {
 					ui.Row(c).Gap(8).Children(func() {
-						ui.Button(c, a.t("Import kernel", "导入内核")).OnClick(a.importKernel)
-						iconButton(c, icons["refresh"], a.t("Download / update", "下载 / 更新")).OnClick(func() { a.run(func() (string, error) { return "", a.manager.Download(a.ctx) }, nil) })
+						ui.Button(c, a.t("Check updates", "检查更新")).Disabled(a.busy || a.kernelDownloading).OnClick(func() { a.loadLatestKernel(true) })
+						ui.Button(c, a.t("Import kernel", "导入内核")).Disabled(a.busy || a.kernelDownloading).OnClick(a.importKernel)
+						iconButton(c, icons["refresh"], a.kernelDownloadLabel()).Disabled(a.busy || a.kernelDownloading).OnClick(a.downloadKernel)
 					})
 				})
-				if a.busy && a.progress != "" {
-					muted(c, a.progress)
-				}
 			})
 			panel(c).Children(func() {
 				section(c, icons["archive"], a.t("Data management", "数据管理"))
@@ -112,6 +130,23 @@ func (a *App) settingsView(c *ui.Context) {
 			})
 		})
 	})
+}
+func (a *App) kernelDownloadLabel() string {
+	if !a.kernelDownloading {
+		return a.t("Download / update", "下载 / 更新")
+	}
+	n, total := a.manager.Progress.Downloaded.Load(), a.manager.Progress.Total.Load()
+	if total > 0 {
+		return fmt.Sprintf("%d%%", n*100/total)
+	}
+	return a.t("Downloading…", "下载中…")
+}
+func (a *App) installedKernelVersion() string {
+	version := strings.Split(a.snapshot.Version, "\n")[0]
+	if !strings.HasPrefix(version, "sing-box") {
+		return ""
+	}
+	return strings.TrimSpace(strings.TrimPrefix(version, "sing-box version"))
 }
 func applyTheme(theme string) {
 	switch theme {

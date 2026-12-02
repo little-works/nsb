@@ -3,6 +3,7 @@ package core
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -31,14 +32,31 @@ func TestStoreCompatibility(t *testing.T) {
 	if e := s.Save(c); e != nil {
 		t.Fatal(e)
 	}
-	b, e := os.ReadFile(filepath.Join(s.ConfigDir, "app-config.json"))
+	b, e := os.ReadFile(filepath.Join(s.ConfigDir, "profiles", "profile-1.json"))
 	if e != nil {
 		t.Fatal(e)
 	}
-	for _, key := range []string{"current_profile_id", "next_update_at", "last_attempt_at", "last_update_error", "revision"} {
+	for _, key := range []string{"updated_at", "next_update_at", "last_attempt_at", "last_update_error", "revision"} {
 		if bytes.Contains(b, []byte(key)) {
-			t.Fatalf("portable config leaks %s", key)
+			t.Fatalf("portable profile leaks %s", key)
 		}
+	}
+	shared, e := os.ReadFile(filepath.Join(s.ConfigDir, "app-config.json"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, key := range []string{"app_port", "app_language", "app_theme"} {
+		if !bytes.Contains(shared, []byte(key)) {
+			t.Fatalf("shared config misses %s", key)
+		}
+	}
+	for _, key := range []string{"profiles", "templates", "system_proxy_enabled", "current_profile_id"} {
+		if bytes.Contains(shared, []byte(key)) {
+			t.Fatalf("shared config leaks %s", key)
+		}
+	}
+	if _, e := os.Stat(filepath.Join(s.ConfigDir, "templates", "template-1.json")); e != nil {
+		t.Fatal(e)
 	}
 	loaded, e := s.Load()
 	if e != nil {
@@ -47,22 +65,100 @@ func TestStoreCompatibility(t *testing.T) {
 	if Pretty(loaded) != Pretty(c) {
 		t.Fatalf("round trip: %s", Pretty(loaded))
 	}
-	c.AppLanguage = "en-US"
-	if e = s.Save(c); e != nil {
+	rt, e := os.ReadFile(filepath.Join(s.DataDir, "app-runtime.json"))
+	if e != nil {
 		t.Fatal(e)
 	}
-	backup, e := os.ReadFile(filepath.Join(s.ConfigDir, "app-config.json.pre-go.bak"))
-	if e != nil || !bytes.Equal(backup, b) {
-		t.Fatalf("backup mismatch: %v", e)
+	for _, key := range []string{"system_proxy_enabled", "current_profile_id"} {
+		if !bytes.Contains(rt, []byte(key)) {
+			t.Fatalf("runtime misses %s", key)
+		}
 	}
-	if e = s.Save(c); e != nil {
-		t.Fatal(e)
-	}
-	again, _ := os.ReadFile(filepath.Join(s.ConfigDir, "app-config.json.pre-go.bak"))
-	if !bytes.Equal(again, backup) {
-		t.Fatal("backup overwritten")
+	if bytes.Contains(rt, []byte("app_theme")) {
+		t.Fatal("runtime duplicates shared preferences")
 	}
 }
+func TestStoreSkipsUnchangedWrites(t *testing.T) {
+	s := testStore(t)
+	if _, e := s.Load(); e != nil {
+		t.Fatal(e)
+	}
+	c := exampleConfig()
+	if e := s.Save(c); e != nil {
+		t.Fatal(e)
+	}
+	old := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	files := []string{
+		filepath.Join(s.ConfigDir, "app-config.json"),
+		filepath.Join(s.ConfigDir, "profiles", "profile-1.json"),
+		filepath.Join(s.ConfigDir, "templates", "template-1.json"),
+		filepath.Join(s.DataDir, "app-runtime.json"),
+	}
+	for _, f := range files {
+		if e := os.Chtimes(f, old, old); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if e := s.Save(c); e != nil {
+		t.Fatal(e)
+	}
+	for _, f := range files {
+		info, e := os.Stat(f)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if !info.ModTime().Equal(old) {
+			t.Fatalf("%s rewritten without changes", filepath.Base(f))
+		}
+	}
+}
+func TestRemovedProfileFileDeleted(t *testing.T) {
+	s := testStore(t)
+	if _, e := s.Load(); e != nil {
+		t.Fatal(e)
+	}
+	c := exampleConfig()
+	c.Profiles = append(c.Profiles, Profile{ID: "profile-2", Name: "Second", TemplateID: "template-1"})
+	if e := s.Save(c); e != nil {
+		t.Fatal(e)
+	}
+	second := filepath.Join(s.ConfigDir, "profiles", "profile-2.json")
+	if _, e := os.Stat(second); e != nil {
+		t.Fatal(e)
+	}
+	c.Profiles = c.Profiles[:1]
+	if e := s.Save(c); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := os.Stat(second); !errors.Is(e, os.ErrNotExist) {
+		t.Fatal("stale profile file kept")
+	}
+}
+func TestConflictCopyIgnored(t *testing.T) {
+	s := testStore(t)
+	if _, e := s.Load(); e != nil {
+		t.Fatal(e)
+	}
+	c := exampleConfig()
+	if e := s.Save(c); e != nil {
+		t.Fatal(e)
+	}
+	copyPath := filepath.Join(s.ConfigDir, "profiles", "profile-1-DESKTOP-2.json")
+	if e := AtomicWrite(copyPath, []byte(Pretty(c.Profiles[0]))); e != nil {
+		t.Fatal(e)
+	}
+	loaded, e := s.Load()
+	if e != nil || len(loaded.Profiles) != 1 {
+		t.Fatalf("%d %v", len(loaded.Profiles), e)
+	}
+	if e := s.Save(loaded); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := os.Stat(copyPath); e != nil {
+		t.Fatal("conflict copy removed")
+	}
+}
+
 func TestCorruptConfigNotOverwritten(t *testing.T) {
 	s := testStore(t)
 	path := filepath.Join(s.ConfigDir, "app-config.json")

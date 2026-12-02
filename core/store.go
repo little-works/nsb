@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -23,10 +24,21 @@ type profileRuntime struct {
 	LastUpdateError *string `json:"last_update_error"`
 	Revision        uint64  `json:"revision"`
 }
+type preferences struct {
+	AppPort     uint16 `json:"app_port"`
+	AppLanguage string `json:"app_language"`
+	AppTheme    string `json:"app_theme"`
+}
 type runtimeState struct {
 	CurrentProfileID *string                   `json:"current_profile_id"`
 	Profiles         map[string]profileRuntime `json:"profiles"`
+	SystemProxy      *bool                     `json:"system_proxy_enabled"`
+	Preferences      *struct {
+		SystemProxyEnabled bool `json:"system_proxy_enabled"`
+	} `json:"preferences"`
 }
+
+var profileRuntimeFields = []string{"updated_at", "next_update_at", "last_attempt_at", "last_update_error", "revision"}
 
 func (p *profileRuntime) UnmarshalJSON(b []byte) error {
 	b, e := legacyFields(b, "updated_at", "next_update_at", "last_attempt_at")
@@ -42,39 +54,41 @@ func (p *profileRuntime) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+func (s *Store) profilesDir() string  { return filepath.Join(s.ConfigDir, "profiles") }
+func (s *Store) templatesDir() string { return filepath.Join(s.ConfigDir, "templates") }
+
+// Load reads per-entry files from the config directory and machine-local state from the data directory.
 func (s *Store) Load() (Config, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.writable = false
 	c := DefaultConfig()
-	b, err := os.ReadFile(filepath.Join(s.ConfigDir, "app-config.json"))
-	if errors.Is(err, os.ErrNotExist) {
-		s.writable = true
-		return c, nil
-	}
-	if err != nil {
-		return c, err
-	}
-	var root Object
-	if err = json.Unmarshal(b, &root); err != nil || root == nil {
-		return c, fmt.Errorf("configuration must be a JSON object; original file was not modified")
-	}
-	if err = json.Unmarshal(b, &c); err != nil {
-		return c, fmt.Errorf("configuration was not modified: %w", err)
-	}
-	rt := runtimeState{}
-	b, err = os.ReadFile(filepath.Join(s.DataDir, "app-runtime.json"))
-	if err == nil {
-		if err = json.Unmarshal(b, &root); err != nil || root == nil {
-			return c, fmt.Errorf("runtime state must be a JSON object")
+	if _, err := os.Stat(s.profilesDir()); err == nil {
+		var e error
+		if c.Profiles, e = s.loadProfiles(); e != nil {
+			return c, e
 		}
-		if err = json.Unmarshal(b, &rt); err != nil {
-			return c, err
+		if c.Templates, e = s.loadTemplates(); e != nil {
+			return c, e
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return c, err
 	}
-	c.CurrentProfileID = rt.CurrentProfileID
+	if e := s.loadPreferences(&c); e != nil {
+		return c, e
+	}
+	rt, e := s.loadRuntime()
+	if e != nil {
+		return c, e
+	}
+	if rt.SystemProxy != nil {
+		c.SystemProxyEnabled = *rt.SystemProxy
+	} else if rt.Preferences != nil {
+		c.SystemProxyEnabled = rt.Preferences.SystemProxyEnabled
+	}
+	if rt.CurrentProfileID != nil {
+		c.CurrentProfileID = rt.CurrentProfileID
+	}
 	validCurrent := false
 	for i := range c.Profiles {
 		p := &c.Profiles[i]
@@ -118,6 +132,119 @@ func (s *Store) Load() (Config, error) {
 	s.writable = true
 	return c, nil
 }
+
+// loadPreferences reads shared UI preferences; profiles and templates live in their own files.
+func (s *Store) loadPreferences(c *Config) error {
+	b, err := os.ReadFile(filepath.Join(s.ConfigDir, "app-config.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var root Object
+	if err = json.Unmarshal(b, &root); err != nil || root == nil {
+		return fmt.Errorf("configuration must be a JSON object; original file was not modified")
+	}
+	p := preferences{c.AppPort, c.AppLanguage, c.AppTheme}
+	if err = json.Unmarshal(b, &p); err != nil {
+		return fmt.Errorf("configuration was not modified: %w", err)
+	}
+	c.AppPort, c.AppLanguage, c.AppTheme = p.AppPort, p.AppLanguage, p.AppTheme
+	return nil
+}
+
+func (s *Store) loadProfiles() ([]Profile, error) {
+	entries, err := os.ReadDir(s.profilesDir())
+	if err != nil {
+		return nil, err
+	}
+	profiles := []Profile{}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		id := strings.TrimSuffix(entry.Name(), ".json")
+		if !safeID(id) {
+			return nil, fmt.Errorf("invalid profile file %q", entry.Name())
+		}
+		b, err := os.ReadFile(filepath.Join(s.profilesDir(), entry.Name()))
+		if err != nil {
+			return nil, err
+		}
+		var root Object
+		if err = json.Unmarshal(b, &root); err != nil || root == nil {
+			return nil, fmt.Errorf("profile %q must be a JSON object; original file was not modified", id)
+		}
+		var p Profile
+		if err = json.Unmarshal(b, &p); err != nil {
+			return nil, fmt.Errorf("profile %q was not modified: %w", id, err)
+		}
+		if p.ID != id {
+			continue // sync conflict copy; keep the file for the user to inspect
+		}
+		profiles = append(profiles, p)
+	}
+	return profiles, nil
+}
+
+func (s *Store) loadTemplates() ([]Template, error) {
+	entries, err := os.ReadDir(s.templatesDir())
+	if errors.Is(err, os.ErrNotExist) {
+		return []Template{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	templates := []Template{}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		id := strings.TrimSuffix(entry.Name(), ".json")
+		if !safeID(id) {
+			return nil, fmt.Errorf("invalid template file %q", entry.Name())
+		}
+		b, err := os.ReadFile(filepath.Join(s.templatesDir(), entry.Name()))
+		if err != nil {
+			return nil, err
+		}
+		var root Object
+		if err = json.Unmarshal(b, &root); err != nil || root == nil {
+			return nil, fmt.Errorf("template %q must be a JSON object; original file was not modified", id)
+		}
+		var t Template
+		if err = json.Unmarshal(b, &t); err != nil {
+			return nil, fmt.Errorf("template %q was not modified: %w", id, err)
+		}
+		if t.ID != id {
+			continue // sync conflict copy; keep the file for the user to inspect
+		}
+		templates = append(templates, t)
+	}
+	return templates, nil
+}
+
+func (s *Store) loadRuntime() (runtimeState, error) {
+	rt := runtimeState{}
+	b, err := os.ReadFile(filepath.Join(s.DataDir, "app-runtime.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return rt, nil
+	}
+	if err != nil {
+		return rt, err
+	}
+	var root Object
+	if err = json.Unmarshal(b, &root); err != nil || root == nil {
+		return rt, fmt.Errorf("runtime state must be a JSON object")
+	}
+	if err = json.Unmarshal(b, &rt); err != nil {
+		return rt, err
+	}
+	return rt, nil
+}
+
+// Save writes one file per profile and template, then machine-local state to the data directory.
 func (s *Store) Save(c Config) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -127,58 +254,110 @@ func (s *Store) Save(c Config) error {
 	if err := c.Validate(); err != nil {
 		return err
 	}
-	portable := objJSON(c)
-	delete(portable, "current_profile_id")
-	profiles := arr(portable["profiles"])
-	for _, v := range profiles {
-		for _, k := range []string{"updated_at", "next_update_at", "last_attempt_at", "last_update_error", "revision"} {
-			delete(obj(v), k)
-		}
+	if err := s.saveTemplates(c.Templates); err != nil {
+		return err
 	}
-	rt := runtimeState{CurrentProfileID: c.CurrentProfileID, Profiles: map[string]profileRuntime{}}
+	if err := s.saveProfiles(c.Profiles); err != nil {
+		return err
+	}
+	if err := writeIfChanged(filepath.Join(s.ConfigDir, "app-config.json"), []byte(Pretty(preferences{c.AppPort, c.AppLanguage, c.AppTheme}))); err != nil {
+		return err
+	}
+	rt := runtimeState{
+		CurrentProfileID: c.CurrentProfileID,
+		SystemProxy:      &c.SystemProxyEnabled,
+		Profiles:         map[string]profileRuntime{},
+	}
 	for _, p := range c.Profiles {
 		rt.Profiles[p.ID] = profileRuntime{p.UpdatedAt, p.NextUpdateAt, p.LastAttemptAt, p.LastUpdateError, p.Revision}
 	}
-	for _, entry := range []struct {
-		path  string
-		value any
-	}{{filepath.Join(s.ConfigDir, "app-config.json"), portable}, {filepath.Join(s.DataDir, "app-runtime.json"), rt}} {
-		if err := backup(entry.path); err != nil {
+	return writeIfChanged(filepath.Join(s.DataDir, "app-runtime.json"), []byte(Pretty(rt)))
+}
+
+func (s *Store) saveProfiles(profiles []Profile) error {
+	if err := os.MkdirAll(s.profilesDir(), 0700); err != nil {
+		return err
+	}
+	keep := map[string]bool{}
+	for _, p := range profiles {
+		if !safeID(p.ID) {
+			return fmt.Errorf("invalid profile id %q", p.ID)
+		}
+		portable := objJSON(p)
+		for _, k := range profileRuntimeFields {
+			delete(portable, k)
+		}
+		name := p.ID + ".json"
+		keep[name] = true
+		if err := writeIfChanged(filepath.Join(s.profilesDir(), name), []byte(Pretty(portable))); err != nil {
 			return err
 		}
-		if err := AtomicWrite(entry.path, []byte(Pretty(entry.value))); err != nil {
+	}
+	return removeStale(s.profilesDir(), keep)
+}
+
+func (s *Store) saveTemplates(templates []Template) error {
+	if err := os.MkdirAll(s.templatesDir(), 0700); err != nil {
+		return err
+	}
+	keep := map[string]bool{}
+	for _, t := range templates {
+		if !safeID(t.ID) {
+			return fmt.Errorf("invalid template id %q", t.ID)
+		}
+		name := t.ID + ".json"
+		keep[name] = true
+		if err := writeIfChanged(filepath.Join(s.templatesDir(), name), []byte(Pretty(t))); err != nil {
+			return err
+		}
+	}
+	return removeStale(s.templatesDir(), keep)
+}
+
+func removeStale(dir string, keep map[string]bool) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") || keep[entry.Name()] {
+			continue
+		}
+		path := filepath.Join(dir, entry.Name())
+		// Only remove entries this store wrote; sync conflict copies keep foreign ids and stay.
+		b, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		var v struct {
+			ID string `json:"id"`
+		}
+		if json.Unmarshal(b, &v) != nil || v.ID != strings.TrimSuffix(entry.Name(), ".json") {
+			continue
+		}
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
 	return nil
 }
+
+func writeIfChanged(path string, b []byte) error {
+	old, err := os.ReadFile(path)
+	if err == nil && bytes.Equal(old, b) {
+		return nil
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return AtomicWrite(path, b)
+}
+
 func objJSON(v any) Object {
 	b, _ := json.Marshal(v)
 	var o Object
 	_ = json.Unmarshal(b, &o)
 	return o
-}
-func backup(path string) error {
-	b, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	f, err := os.OpenFile(path+".pre-go.bak", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if errors.Is(err, os.ErrExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	_, err = f.Write(b)
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	return closeErr
 }
 func AtomicWrite(path string, b []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {

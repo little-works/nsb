@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"os/exec"
 	"path"
@@ -28,24 +29,48 @@ type DownloadProgress struct{ Downloaded, Total atomic.Int64 }
 type Release struct {
 	Tag    string `json:"tag_name"`
 	Assets []struct {
-		Name string `json:"name"`
-		URL  string `json:"browser_download_url"`
-		Size int64  `json:"size"`
+		Name   string `json:"name"`
+		URL    string `json:"browser_download_url"`
+		Size   int64  `json:"size"`
+		Digest string `json:"digest"`
 	} `json:"assets"`
 }
 
-func githubDownload(ctx context.Context, url string, limit int64, progress *DownloadProgress) ([]byte, error) {
-	req, e := http.NewRequestWithContext(ctx, "GET", url, nil)
+// githubRequest attaches GITHUB_TOKEN to GitHub hosts, covering the release API and asset downloads.
+func githubRequest(ctx context.Context, raw string) (*http.Request, error) {
+	req, e := http.NewRequestWithContext(ctx, "GET", raw, nil)
 	if e != nil {
 		return nil, e
 	}
 	req.Header.Set("User-Agent", "NSB/0.1.0")
+	u, e := neturl.Parse(raw)
+	if e != nil {
+		return req, nil
+	}
+	h := u.Hostname()
+	if h != "github.com" && !strings.HasSuffix(h, ".github.com") && h != "githubusercontent.com" && !strings.HasSuffix(h, ".githubusercontent.com") {
+		return req, nil
+	}
+	if token := os.Getenv("GITHUB_TOKEN"); token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	return req, nil
+}
+
+func githubDownload(ctx context.Context, url string, limit int64, progress *DownloadProgress) ([]byte, error) {
+	req, e := githubRequest(ctx, url)
+	if e != nil {
+		return nil, e
+	}
 	resp, e := (&http.Client{Timeout: 10 * time.Minute}).Do(req)
 	if e != nil {
 		return nil, e
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
+		if resp.StatusCode == http.StatusForbidden && os.Getenv("GITHUB_TOKEN") == "" {
+			return nil, fmt.Errorf("GitHub HTTP 403: set GITHUB_TOKEN to raise the quota")
+		}
 		return nil, fmt.Errorf("GitHub HTTP %d", resp.StatusCode)
 	}
 	if progress != nil {
@@ -85,65 +110,129 @@ func LatestRelease(ctx context.Context) (Release, error) {
 	return release, e
 }
 func (k *Kernel) Download(ctx context.Context, progress *DownloadProgress) error {
-	release, e := LatestRelease(ctx)
+	binary, e := k.fetchBinary(ctx, progress)
 	if e != nil {
 		return e
 	}
-	osName := runtime.GOOS
-	arch := runtime.GOARCH
+	return k.Install(ctx, binary)
+}
+
+// fetchBinary downloads and verifies the release archive without touching the running kernel.
+func (k *Kernel) fetchBinary(ctx context.Context, progress *DownloadProgress) ([]byte, error) {
+	release, e := LatestRelease(ctx)
+	if e != nil {
+		return nil, e
+	}
+	osName, arch := runtime.GOOS, runtime.GOARCH
 	ext := ".tar.gz"
 	if osName == "windows" {
 		ext = ".zip"
 	}
-	name := "sing-box-" + strings.TrimPrefix(release.Tag, "v") + "-" + osName + "-" + arch + ext
-	var archiveURL, checksumURL string
+	name := assetName(release.Tag, osName, arch)
+	var archiveURL, checksumURL, digest string
 	var expectedSize int64
 	for _, a := range release.Assets {
 		if a.Name == name {
-			archiveURL = a.URL
-			expectedSize = a.Size
+			archiveURL, expectedSize, digest = a.URL, a.Size, a.Digest
 		}
 		if strings.Contains(a.Name, "checksum") {
 			checksumURL = a.URL
 		}
 	}
 	if archiveURL == "" {
-		return fmt.Errorf("no sing-box release for %s/%s", osName, arch)
+		return nil, fmt.Errorf("no sing-box release for %s/%s", osName, arch)
 	}
-	if checksumURL == "" {
-		return fmt.Errorf("release does not provide checksums")
-	}
-	checksums, e := githubDownload(ctx, checksumURL, 2<<20, nil)
-	if e != nil {
-		return e
-	}
-	expected := ""
-	for _, line := range strings.Split(string(checksums), "\n") {
-		parts := strings.Fields(line)
-		if len(parts) >= 2 && strings.TrimPrefix(parts[1], "*") == name {
-			expected = strings.ToLower(parts[0])
-			break
+	var checksums []byte
+	if !strings.HasPrefix(digest, "sha256:") && checksumURL != "" {
+		if checksums, e = githubDownload(ctx, checksumURL, 2<<20, nil); e != nil {
+			return nil, e
 		}
 	}
-	if len(expected) != 64 {
-		return fmt.Errorf("checksum for %s not found", name)
+	expected := assetChecksum(digest, checksums, name)
+	if len(checksums) > 0 && expected == "" {
+		return nil, fmt.Errorf("checksum for %s not found", name)
 	}
-	archive, e := githubDownload(ctx, archiveURL, 256<<20, progress)
-	if e != nil {
-		return e
+	if expected != "" && len(expected) != 64 {
+		return nil, fmt.Errorf("invalid checksum for %s", name)
 	}
-	if expectedSize > 0 && int64(len(archive)) != expectedSize {
-		return fmt.Errorf("download size mismatch")
+	archivePath := filepath.Join(k.dir, "tmp", name)
+	archive, cached := cachedArchive(archivePath, expectedSize)
+	if cached && expected != "" && sha256hex(archive) != expected {
+		_ = os.Remove(archivePath)
+		archive, cached = nil, false
 	}
-	sum := sha256.Sum256(archive)
-	if hex.EncodeToString(sum[:]) != expected {
-		return fmt.Errorf("sing-box checksum mismatch")
+	if cached {
+		if progress != nil {
+			progress.Total.Store(int64(len(archive)))
+			progress.Downloaded.Store(int64(len(archive)))
+		}
+	} else {
+		archive, e = githubDownload(ctx, archiveURL, 256<<20, progress)
+		if e != nil {
+			return nil, e
+		}
+		if expectedSize > 0 && int64(len(archive)) != expectedSize {
+			return nil, fmt.Errorf("download size mismatch")
+		}
+		if expected != "" && sha256hex(archive) != expected {
+			return nil, fmt.Errorf("sing-box checksum mismatch")
+		}
+		if e = core.AtomicWrite(archivePath, archive); e != nil {
+			return nil, e
+		}
 	}
 	binary, e := extractBinary(archive, ext)
 	if e != nil {
-		return e
+		return nil, e
 	}
-	return k.Install(ctx, binary)
+	return binary, nil
+}
+
+// assetChecksum prefers the GitHub asset digest and falls back to a checksums asset.
+func assetChecksum(digest string, checksums []byte, name string) string {
+	if strings.HasPrefix(digest, "sha256:") {
+		return strings.ToLower(strings.TrimPrefix(digest, "sha256:"))
+	}
+	for _, line := range strings.Split(string(checksums), "\n") {
+		parts := strings.Fields(line)
+		if len(parts) >= 2 && strings.TrimPrefix(parts[1], "*") == name {
+			return strings.ToLower(parts[0])
+		}
+	}
+	return ""
+}
+
+// assetName matches the release asset naming, where 32-bit ARM is published as armv7.
+func assetName(version, osName, arch string) string {
+	if arch == "arm" {
+		arch = "armv7"
+	}
+	ext := ".tar.gz"
+	if osName == "windows" {
+		ext = ".zip"
+	}
+	return "sing-box-" + strings.TrimPrefix(version, "v") + "-" + osName + "-" + arch + ext
+}
+
+// cachedArchive reuses a previously downloaded release when its size matches the published asset.
+func cachedArchive(path string, size int64) ([]byte, bool) {
+	if size <= 0 {
+		return nil, false
+	}
+	info, e := os.Stat(path)
+	if e != nil || !info.Mode().IsRegular() || info.Size() != size {
+		return nil, false
+	}
+	b, e := os.ReadFile(path)
+	if e != nil {
+		return nil, false
+	}
+	return b, true
+}
+
+func sha256hex(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
 }
 
 func (k *Kernel) Install(ctx context.Context, binary []byte) error {
