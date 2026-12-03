@@ -9,7 +9,9 @@ import (
 	"unicode"
 )
 
-func parseLinks(r Remote, body string, multi bool, s Snapshot) (Snapshot, error) {
+// parseLinks converts a plain or base64 encoded link list into outbounds.
+func parseLinks(name, body string) ([]any, []string, error) {
+	warnings := []string{}
 	compact := strings.Map(func(c rune) rune {
 		if unicode.IsSpace(c) {
 			return -1
@@ -23,6 +25,7 @@ func parseLinks(r Remote, body string, multi bool, s Snapshot) (Snapshot, error)
 		}
 	}
 	seen := map[string]bool{}
+	outbounds := []any{}
 	valid := 0
 	for i, line := range strings.Split(body, "\n") {
 		line = strings.TrimSpace(line)
@@ -35,7 +38,7 @@ func parseLinks(r Remote, body string, multi bool, s Snapshot) (Snapshot, error)
 			if err.Error() == "unsupported link scheme" {
 				kind = "unsupported"
 			}
-			s.Warnings = append(s.Warnings, fmt.Sprintf("Skipped %s link on line %d", kind, i+1))
+			warnings = append(warnings, fmt.Sprintf("skipped %s link on line %d", kind, i+1))
 			continue
 		}
 		u, _ := url.Parse(line)
@@ -53,23 +56,21 @@ func parseLinks(r Remote, body string, multi bool, s Snapshot) (Snapshot, error)
 			if n > 1 {
 				tag = fmt.Sprintf("%s-%d", base, n)
 			}
-			q := qualified(tag, r, multi)
-			if !seen[q] {
-				seen[q] = true
-				p["tag"] = q
+			if !seen[tag] {
+				seen[tag] = true
+				p["tag"] = tag
 				break
 			}
 		}
 		valid++
-		if enabled(r.Keep, "outbounds") {
-			s.Nodes = append(s.Nodes, p)
-		}
+		outbounds = append(outbounds, p)
 	}
 	if valid == 0 {
-		return s, fmt.Errorf("remote contains no valid supported links")
+		return nil, warnings, fmt.Errorf("remote %s contains no valid supported links", name)
 	}
-	return s, nil
+	return outbounds, warnings, nil
 }
+
 func parseLink(link string) (Object, error) {
 	u, err := url.Parse(link)
 	if err != nil || u.Hostname() == "" {

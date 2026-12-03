@@ -36,7 +36,8 @@ func TestRealSingBoxIntegration(t *testing.T) {
 	if !strings.Contains(k.Version(ctx), "sing-box") {
 		t.Fatal("invalid binary")
 	}
-	body, e := core.BuildConfig(ctx, `{"log":{"level":"info"},"outbounds":[{"type":"direct","tag":"direct"}]}`, nil, "", false)
+	base := core.Fragment{Name: "base", Source: core.SourceLocal, Singbox: core.Object{"log": core.Object{"level": "info"}, "outbounds": []any{core.Object{"type": "direct", "tag": "direct"}}}}
+	body, _, e := core.BuildConfig(ctx, []core.Fragment{base}, "")
 	if e != nil {
 		t.Fatal(e)
 	}

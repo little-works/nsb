@@ -2,7 +2,6 @@ package core
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -12,8 +11,9 @@ import (
 
 func exampleConfig() Config {
 	c := DefaultConfig()
-	c.Templates = append(c.Templates, Template{ID: "template-1", Name: "Default", Content: DefaultTemplate})
-	c.Profiles = append(c.Profiles, Profile{ID: "profile-1", Name: "Main", TemplateID: "template-1", Remotes: []Remote{}, UpdatedAt: 12, NextUpdateAt: 34, LastAttemptAt: 56, Revision: 7})
+	message := "previous failure"
+	c.Snippets = append(c.Snippets, Snippet{ID: "snippet-1", Name: "Default", Source: SourceLocal, Content: DefaultSnippet, UpdatedAt: 9, LastAttemptAt: 8, LastUpdateError: &message})
+	c.Profiles = append(c.Profiles, Profile{ID: "profile-1", Name: "Main", Snippets: []string{"snippet-1"}, UpdatedAt: 12, NextUpdateAt: 34, LastAttemptAt: 56, Revision: 7})
 	id := "profile-1"
 	c.CurrentProfileID = &id
 	return c
@@ -50,13 +50,19 @@ func TestStoreCompatibility(t *testing.T) {
 			t.Fatalf("shared config misses %s", key)
 		}
 	}
-	for _, key := range []string{"profiles", "templates", "system_proxy_enabled", "current_profile_id"} {
+	for _, key := range []string{"profiles", "snippets", "system_proxy_enabled", "current_profile_id"} {
 		if bytes.Contains(shared, []byte(key)) {
 			t.Fatalf("shared config leaks %s", key)
 		}
 	}
-	if _, e := os.Stat(filepath.Join(s.ConfigDir, "templates", "template-1.json")); e != nil {
+	snippetFile, e := os.ReadFile(filepath.Join(s.ConfigDir, "snippets", "snippet-1.json"))
+	if e != nil {
 		t.Fatal(e)
+	}
+	for _, key := range []string{"updated_at", "last_attempt_at", "last_update_error"} {
+		if bytes.Contains(snippetFile, []byte(key)) {
+			t.Fatalf("portable snippet leaks %s", key)
+		}
 	}
 	loaded, e := s.Load()
 	if e != nil {
@@ -78,6 +84,16 @@ func TestStoreCompatibility(t *testing.T) {
 		t.Fatal("runtime duplicates shared preferences")
 	}
 }
+func TestFreshInstallSeedsSnippet(t *testing.T) {
+	s := testStore(t)
+	c, e := s.Load()
+	if e != nil {
+		t.Fatal(e)
+	}
+	if len(c.Snippets) != 1 || c.Snippets[0].Source != SourceLocal {
+		t.Fatalf("%+v", c.Snippets)
+	}
+}
 func TestStoreSkipsUnchangedWrites(t *testing.T) {
 	s := testStore(t)
 	if _, e := s.Load(); e != nil {
@@ -91,7 +107,7 @@ func TestStoreSkipsUnchangedWrites(t *testing.T) {
 	files := []string{
 		filepath.Join(s.ConfigDir, "app-config.json"),
 		filepath.Join(s.ConfigDir, "profiles", "profile-1.json"),
-		filepath.Join(s.ConfigDir, "templates", "template-1.json"),
+		filepath.Join(s.ConfigDir, "snippets", "snippet-1.json"),
 		filepath.Join(s.DataDir, "app-runtime.json"),
 	}
 	for _, f := range files {
@@ -118,7 +134,7 @@ func TestRemovedProfileFileDeleted(t *testing.T) {
 		t.Fatal(e)
 	}
 	c := exampleConfig()
-	c.Profiles = append(c.Profiles, Profile{ID: "profile-2", Name: "Second", TemplateID: "template-1"})
+	c.Profiles = append(c.Profiles, Profile{ID: "profile-2", Name: "Second", Snippets: []string{"snippet-1"}})
 	if e := s.Save(c); e != nil {
 		t.Fatal(e)
 	}
@@ -219,14 +235,17 @@ func TestArchive(t *testing.T) {
 	c := exampleConfig()
 	archive := Export(c)
 	b := []byte(Pretty(archive))
-	for _, k := range []string{"revision", "current_profile_id", "updated_at", "template_id"} {
+	for _, k := range []string{"revision", "current_profile_id", "updated_at"} {
 		if bytes.Contains(b, []byte(k)) {
 			t.Fatalf("archive leaks %s", k)
 		}
 	}
 	got, r, e := Import(b, DefaultConfig())
-	if e != nil || r.Added != 2 || len(got.Profiles) != 1 {
+	if e != nil || r.Added != 2 || len(got.Profiles) != 1 || len(got.Snippets) != 1 {
 		t.Fatalf("%+v %v", r, e)
+	}
+	if got.Profiles[0].Snippets[0] != got.Snippets[0].ID {
+		t.Fatal("profile does not reference the imported snippet")
 	}
 	id := got.Profiles[0].ID
 	again, r, e := Import(b, got)
@@ -238,18 +257,9 @@ func TestArchive(t *testing.T) {
 	if e != nil || r.Skipped != 1 {
 		t.Fatalf("%+v %v", r, e)
 	}
-	archive.Version = 2
+	archive.Version = 3
 	if _, _, e = Import([]byte(Pretty(archive)), c); e == nil {
 		t.Fatal("unknown version accepted")
-	}
-}
-func TestRemoteDefaults(t *testing.T) {
-	var r Remote
-	if e := json.Unmarshal([]byte(`{"name":"r","url":"https://example.test","keep":{"dns":{"servers":true}}}`), &r); e != nil {
-		t.Fatal(e)
-	}
-	if r.Format != "clash" || !enabled(r.Keep, "outbounds") || !enabled(r.Keep, "clash", "proxies") {
-		t.Fatalf("defaults lost: %s", Pretty(r))
 	}
 }
 func TestSchedules(t *testing.T) {
@@ -270,19 +280,6 @@ func TestSchedules(t *testing.T) {
 	p.UpdateCron = &bad
 	if ValidateSchedule(p) == nil {
 		t.Fatal("invalid cron accepted")
-	}
-}
-func TestLegacyTimestampsAndIDs(t *testing.T) {
-	var p Profile
-	if e := json.Unmarshal([]byte(`{"id":" old-id ","name":"old","updated_at":" 42 ","next_update_at":null,"last_attempt_at":"bad"}`), &p); e != nil {
-		t.Fatal(e)
-	}
-	if p.ID != "old-id" || p.UpdatedAt != 42 || p.NextUpdateAt != 0 || p.LastAttemptAt != 0 {
-		t.Fatalf("%+v", p)
-	}
-	var r profileRuntime
-	if e := json.Unmarshal([]byte(`{"updated_at":"42","next_update_at":null}`), &r); e != nil || r.UpdatedAt != 42 {
-		t.Fatal(r, e)
 	}
 }
 func TestCronYearAndWeekdayCompatibility(t *testing.T) {

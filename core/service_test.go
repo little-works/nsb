@@ -15,13 +15,13 @@ func TestGenerateDownloadsAndCaches(t *testing.T) {
 		if r.Header.Get("X-Test") != "secret" {
 			t.Error("custom header missing")
 		}
-		_, _ = w.Write([]byte(`{"outbounds":[{"type":"vless","tag":"node"}]}`))
+		_, _ = w.Write([]byte("{\"outbounds\":[{\"type\":\"vless\",\"tag\":\"node\"}]}"))
 	}))
 	defer srv.Close()
 	s := Service{Store: testStore(t)}
-	c := exampleConfig()
+	sn := Snippet{ID: "s1", Name: "source", Source: SourceRemote, URL: srv.URL, Headers: []Header{{"X-Test", "secret"}}}
+	c := Config{Snippets: []Snippet{sn}, Profiles: []Profile{{ID: "p1", Name: "Main", Snippets: []string{"s1"}}}}
 	p := c.Profiles[0]
-	p.Remotes = []Remote{{Name: "source", URL: srv.URL, Headers: []Header{{"X-Test", "secret"}}, Format: "singbox", Keep: DefaultKeep()}}
 	for _, refresh := range []bool{true, false, true} {
 		body, _, e := s.Generate(context.Background(), c, p, refresh)
 		if e != nil || body == "" {
@@ -37,11 +37,11 @@ func TestDownloadCancellationAndErrors(t *testing.T) {
 	defer srv.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if _, e := (Service{}).Download(ctx, Remote{Name: "test", URL: srv.URL}); e == nil {
+	if _, e := (Service{}).Download(ctx, "test", srv.URL, nil); e == nil {
 		t.Fatal("canceled request accepted")
 	}
 	for _, u := range []string{"file:///secret", "bad", "ftp://example.test"} {
-		if _, e := (Service{}).Download(context.Background(), Remote{URL: u}); e == nil {
+		if _, e := (Service{}).Download(context.Background(), "test", u, nil); e == nil {
 			t.Fatal("invalid URL accepted")
 		}
 	}

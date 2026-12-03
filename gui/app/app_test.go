@@ -36,29 +36,29 @@ func TestNativeNavigationAndEditorLifetime(t *testing.T) {
 	a := testApp(t)
 	view := ui.NewTester(a.View, 1180, 820)
 	view.Frame()
-	for _, label := range []string{"订阅", "模板", "日志", "连接", "设置", "代理", "订阅"} {
+	for _, label := range []string{"方案", "片段", "日志", "连接", "设置", "代理", "方案"} {
 		click(t, view, label)
 		view.Frame()
 	}
-	click(t, view, "新建订阅")
+	click(t, view, "新建方案")
 	if a.editor == nil {
 		t.Fatal("profile editor did not open")
 	}
 	view.Frame()
 	view.Frame()
-	if !view.HasText("内联 sing-box 模板（JSON）") {
-		t.Fatal("inline template editor missing")
+	if !view.HasText("规则按顺序优先匹配") {
+		t.Fatal("snippet list hint missing")
 	}
 	click(t, view, "取消")
 	view.Frame()
-	click(t, view, "新建订阅")
+	click(t, view, "新建方案")
 	view.Frame()
 	if a.editor == nil {
 		t.Fatal("editor did not return")
 	}
 	click(t, view, "取消")
-	click(t, view, "模板")
-	click(t, view, "新建模板")
+	click(t, view, "片段")
+	click(t, view, "新建片段")
 	view.Frame()
 	click(t, view, "取消")
 	view.Frame()
@@ -70,9 +70,7 @@ func TestNativeNavigationAndEditorLifetime(t *testing.T) {
 func TestProfileTypingPersistsAcrossFrames(t *testing.T) {
 	a := testApp(t)
 	a.page = "profiles"
-	a.editor = newProfileEditor(core.Profile{ID: "p", Name: "before"}, core.DefaultConfig())
-	inline := core.DefaultTemplate
-	a.editor.Profile.InlineTemplate = &inline
+	a.editor = newProfileEditor(core.Profile{ID: "p", Name: "before", Snippets: []string{"s"}}, core.DefaultConfig())
 	view := ui.NewTester(a.View, 1180, 820)
 	view.Frame()
 	box, ok := view.Find("名称")
@@ -90,8 +88,7 @@ func TestProfileTypingPersistsAcrossFrames(t *testing.T) {
 	}
 	click(t, view, "取消")
 	view.Frame()
-	a.editor = newProfileEditor(core.Profile{ID: "p", Name: "return"}, core.DefaultConfig())
-	a.editor.Profile.InlineTemplate = &inline
+	a.editor = newProfileEditor(core.Profile{ID: "p", Name: "return", Snippets: []string{"s"}}, core.DefaultConfig())
 	view.Frame()
 	if a.editor.Profile.Name != "return" {
 		t.Fatal("editor did not rebuild")
@@ -100,8 +97,12 @@ func TestProfileTypingPersistsAcrossFrames(t *testing.T) {
 func TestCompactProfileForm(t *testing.T) {
 	a := testApp(t)
 	a.page = "profiles"
-	a.snapshot.Config.Templates = []core.Template{{ID: "t", Name: "Default", Content: core.DefaultTemplate}}
-	a.editor = newProfileEditor(core.Profile{ID: "p", Name: "Profile", TemplateID: "t", Remotes: []core.Remote{{Name: "Source", Format: "clash"}}}, a.snapshot.Config)
+	a.snapshot.Config.Snippets = []core.Snippet{
+		{ID: "s1", Name: "Base", Source: core.SourceLocal, Content: "{}"},
+		{ID: "s2", Name: "Extra", Source: core.SourceLocal, Content: "{}"},
+	}
+	a.snapshot.Config.Profiles = []core.Profile{{ID: "p", Name: "Profile", Snippets: []string{"s1"}}}
+	a.editor = newProfileEditor(a.snapshot.Config.Profiles[0], a.snapshot.Config)
 	view := ui.NewTester(a.profileEditorView, 960-232, 650)
 	for _, language := range []string{"zh-CN", "en-US"} {
 		a.language = language
@@ -110,39 +111,24 @@ func TestCompactProfileForm(t *testing.T) {
 			view.SetSize(width-232, 650)
 			view.Frame()
 			view.Frame()
-			for _, pair := range [][2]string{
-				{a.t("Name", "名称"), a.t("Template", "模板")},
-				{a.t("Update interval (hours)", "更新间隔（小时）"), "Cron"},
-				{a.t("Source name", "来源名称"), a.t("Format", "格式")},
-			} {
-				left, leftOK := view.Find(pair[0])
-				right, rightOK := view.Find(pair[1])
-				if !leftOK || !rightOK || math.Abs(float64(left.Y-right.Y)) > 1 || left.X+left.W >= right.X {
-					t.Fatalf("%s width=%v fields not side by side: %v, %+v, %+v", language, width, pair, left, right)
-				}
+			left, leftOK := view.Find(a.t("Update interval (hours)", "更新间隔（小时）"))
+			right, rightOK := view.Find("Cron")
+			if !leftOK || !rightOK || math.Abs(float64(left.Y-right.Y)) > 1 || left.X+left.W >= right.X {
+				t.Fatalf("%s width=%v fields not side by side: %+v, %+v", language, width, left, right)
 			}
 		}
 	}
-	box, ok := view.Find("URL")
-	if !ok {
-		t.Fatal("source URL missing")
+	if !view.HasText("Base") || !view.HasText(a.t("Add snippet", "添加片段")) {
+		t.Fatalf("snippet list or add control missing: %v", view.Texts())
 	}
-	view.ClickAt(box.X+80, box.Y+box.H/2)
-	view.Type("https://example.com/sub")
-	view.Frame()
-	view.Frame()
-	if a.editor.Remotes[0].Remote.URL != "https://example.com/sub" {
-		t.Fatal("source URL edit lost")
+	a.editor.Profile.Snippets = append(a.editor.Profile.Snippets, "s2")
+	p, e := a.editor.value(a.snapshot.Config)
+	if e != nil || len(p.Snippets) != 2 || p.Snippets[1] != "s2" {
+		t.Fatalf("%v %v", p.Snippets, e)
 	}
-	click(t, view, "Use inline template")
-	view.Frame()
-	if a.editor.Profile.InlineTemplate == nil || !view.HasText("Inline sing-box template (JSON)") {
-		t.Fatal("inline template did not open")
-	}
-	click(t, view, "Use a saved template")
-	view.Frame()
-	if a.editor.Profile.InlineTemplate != nil || a.editor.TemplateName != "Default" {
-		t.Fatal("saved template did not return")
+	a.editor.Profile.Snippets = nil
+	if _, e := a.editor.value(a.snapshot.Config); e == nil {
+		t.Fatal("empty snippet list accepted")
 	}
 }
 
@@ -155,7 +141,7 @@ func TestAllNativePagesRender(t *testing.T) {
 	a.snapshot.DownloadRate = 328000
 	a.snapshot.Version = "sing-box version 1.12.0"
 	nodes := []any{"日本 · 东京 01", "日本 · 东京 02", "新加坡 · 狮城 01", "美国 · 洛杉矶 01", "德国 · 法兰克福 01", "香港 · 专线 01"}
-	proxies := core.Object{"GLOBAL": core.Object{"type": "Fallback", "now": nodes[0], "all": nodes}, "PROXY": core.Object{"type": "Selector", "now": "主订阅", "all": []any{"主订阅", "备用订阅"}}, "主订阅": core.Object{"type": "Selector", "now": nodes[0], "all": nodes}, "备用订阅": core.Object{"type": "Selector", "now": nodes[3], "all": nodes[3:]}}
+	proxies := core.Object{"GLOBAL": core.Object{"type": "Fallback", "now": nodes[0], "all": nodes}, "PROXY": core.Object{"type": "Selector", "now": "主方案", "all": []any{"主方案", "备用方案"}}, "主方案": core.Object{"type": "Selector", "now": nodes[0], "all": nodes}, "备用方案": core.Object{"type": "Selector", "now": nodes[3], "all": nodes[3:]}}
 	for _, n := range nodes {
 		proxies[n.(string)] = core.Object{"type": "Shadowsocks"}
 	}
@@ -165,19 +151,78 @@ func TestAllNativePagesRender(t *testing.T) {
 	a.delays[nodes[2].(string)] = 68
 	a.snapshot.Connections = core.Object{"connections": []any{core.Object{"id": "conn1", "metadata": core.Object{"host": "www.example.com", "destinationPort": "443", "network": "tcp", "process": "msedge.exe"}, "upload": 102400.0, "download": 12600000.0, "chains": []any{"日本 · 东京 01", "PROXY"}}}}
 	a.snapshot.Logs = "2026-10-26  DEBUG  router: loading rules\n2026-10-26  INFO  sing-box started\n2026-10-26  WARN  outbound: connection timeout, retrying\n2026-10-26  ERROR  dns: query failed\n2026-10-26  INFO  outbound: connected to example.com:443"
-	a.snapshot.Config.Templates = []core.Template{{ID: "t", Name: "日常分流模板", Content: core.DefaultTemplate}, {ID: "t2", Name: "轻量直连模板", Content: `{"outbounds":[]}`}}
-	a.snapshot.Config.Profiles = []core.Profile{{ID: "p", Name: "主力订阅", TemplateID: "t", UpdatedAt: 1793000000, Remotes: []core.Remote{{Name: "主订阅"}, {Name: "备用订阅"}}}, {ID: "p2", Name: "备用订阅", TemplateID: "t", Remotes: []core.Remote{}}}
+	a.snapshot.Config.Snippets = []core.Snippet{
+		{ID: "t", Name: "日常分流片段", Source: core.SourceLocal, Content: core.DefaultSnippet},
+		{ID: "t2", Name: "轻量直连片段", Source: core.SourceLocal, Content: `{"outbounds":[]}`},
+		{ID: "r1", Name: "主方案", Source: core.SourceRemote, URL: "https://example.test/a", UpdatedAt: 1793000000, LastUpdateError: hookPtr("download failed: timeout")},
+		{ID: "r2", Name: "备用方案", Source: core.SourceRemote, URL: "https://example.test/b"},
+	}
+	a.snapshot.Config.Profiles = []core.Profile{{ID: "p", Name: "主力方案", Snippets: []string{"r1", "r2", "t"}, UpdatedAt: 1793000000}, {ID: "p2", Name: "备用方案", Snippets: []string{"t"}}}
 	id := "p"
 	a.snapshot.Config.CurrentProfileID = &id
 	view := ui.NewTester(a.View, 1180, 820)
 	view.SetLocale(a.language)
-	for _, page := range []string{"proxies", "profiles", "templates", "logs", "connections", "settings", "template-editor", "profile-editor"} {
+	for _, page := range []string{"proxies", "profiles", "snippets", "logs", "connections", "settings", "snippet-editor", "snippet-preview", "runtime", "profile-editor", "hook", "hook-log", "snippet-editor-remote", "snippet-preview-loading", "runtime-loading", "logs-empty"} {
 		a.page = page
-		a.template = nil
+		a.snippet = nil
+		a.previewID = ""
+		a.runtimeID = ""
 		a.editor = nil
-		if page == "template-editor" {
-			a.page = "templates"
-			a.template = &templateEditor{Template: a.snapshot.Config.Templates[0]}
+		a.hook = nil
+		a.snippetBusy = map[string]bool{}
+		a.profileBusy = map[string]bool{}
+		a.previewLoading, a.runtimeLoading = false, false
+		if page == "snippet-editor" {
+			a.page = "snippets"
+			a.snippet = newSnippetEditor(a.snapshot.Config.Snippets[0])
+		}
+		if page == "snippet-preview" {
+			a.page = "snippets"
+			a.previewID = "r1"
+			a.previewRaw = `{"proxies":[{"name":"a","type":"ss"}]}`
+			a.previewFragment = `{"outbounds":[{"type":"shadowsocks","tag":"a"}]}`
+		}
+		if page == "logs-empty" {
+			a.page = "logs"
+			a.snapshot.Logs = ""
+		}
+		if page == "snippets" {
+			a.snippetBusy["r1"] = true
+		}
+		if page == "profiles" {
+			a.profileBusy["p"] = true
+		}
+		if page == "snippet-preview-loading" {
+			a.page = "snippets"
+			a.previewID = "r1"
+			a.previewLoading = true
+		}
+		if page == "runtime-loading" {
+			a.page = "profiles"
+			a.runtimeID = "p"
+			a.runtimeLoading = true
+		}
+		if page == "snippet-editor-remote" {
+			a.page = "snippets"
+			a.snippet = newSnippetEditor(core.Snippet{ID: "r1", Name: "oursvip", Source: core.SourceRemote, URL: "https://example.test/sub",
+				Headers: []core.Header{{Key: "User-Agent", Value: "clash"}, {Key: "Authorization", Value: "Bearer demo"}}})
+		}
+		if page == "hook" {
+			a.page = "profiles"
+			a.hook = &hookWorkbench{Kind: "profile", ID: "p", Title: "方案钩子", Name: "onGenerate", Source: hookPtr(core.ProfileHookTemplate),
+				Input:  `{"singbox":{"outbounds":[{"type":"direct","tag":"direct"}]},"snippets":[{"name":"Base","source":"local"}]}`,
+				Output: `{"outbounds":[{"type":"direct","tag":"direct"}]}`, Ran: true, Took: 3 * time.Millisecond}
+		}
+		if page == "hook-log" {
+			a.page = "profiles"
+			a.hook = &hookWorkbench{Kind: "profile", ID: "p", Title: "方案钩子", Name: "onGenerate", Source: hookPtr(core.ProfileHookTemplate),
+				Input: `{"singbox":{}}`, View: 2, Ran: true,
+				Logs: []string{"snippets: Base, Nodes", "{", "  \"outbounds\": [", "    {", "      \"type\": \"direct\",", "      \"tag\": \"direct\"", "    }", "  ]", "}"}}
+		}
+		if page == "runtime" {
+			a.page = "profiles"
+			a.runtimeID = "p"
+			a.runtimeText = core.DefaultSnippet
 		}
 		if page == "profile-editor" {
 			a.page = "profiles"
@@ -317,7 +362,8 @@ func TestProxyGroupsAndColumns(t *testing.T) {
 	a := testApp(t)
 	id := "p"
 	a.snapshot.Config.CurrentProfileID = &id
-	a.snapshot.Config.Profiles = []core.Profile{{ID: id, Remotes: []core.Remote{{Name: "second"}, {Name: "first"}}}}
+	a.snapshot.Config.Snippets = []core.Snippet{{ID: "s2", Name: "second", Source: core.SourceLocal, Content: "{}"}, {ID: "s1", Name: "first", Source: core.SourceLocal, Content: "{}"}}
+	a.snapshot.Config.Profiles = []core.Profile{{ID: id, Snippets: []string{"s2", "s1"}}}
 	group := func() any { return core.Object{"all": []any{"node"}} }
 	p := core.Object{"GLOBAL": group(), "PROXY": group(), "first": group(), "second": group()}
 	got := strings.Join(a.proxyGroups(p), ",")
@@ -383,8 +429,8 @@ func TestPageToolbarsShareAlignment(t *testing.T) {
 		view.SetSize(size[0], size[1])
 		var x, y float32
 		for i, page := range []struct{ name, search string }{
-			{"proxies", "搜索节点或代理组…"}, {"profiles", "搜索订阅"},
-			{"templates", "搜索模板…"}, {"logs", "筛选日志"},
+			{"proxies", "搜索节点或代理组…"}, {"profiles", "搜索方案"},
+			{"snippets", "搜索片段…"}, {"logs", "筛选日志"},
 			{"connections", "搜索域名、进程或代理链…"},
 		} {
 			a.page = page.name
@@ -482,13 +528,12 @@ func TestPageScrollViewportsReachWindowEdge(t *testing.T) {
 	a.snapshot.Logs = "INFO started"
 	a.snapshot.Connections = core.Object{"connections": []any{core.Object{"id": "connection", "metadata": core.Object{"host": "example.com"}}}}
 	view := ui.NewTester(a.View, 1920, 1080)
-	for _, page := range []string{"profiles", "templates", "settings", "profile-editor"} {
+	for _, page := range []string{"profiles", "snippets", "settings", "profile-editor"} {
 		a.editor = nil
 		a.page = page
 		if page == "profile-editor" {
 			a.page = "profiles"
-			inline := core.DefaultTemplate
-			a.editor = newProfileEditor(core.Profile{ID: "p", Name: "Test", InlineTemplate: &inline}, core.DefaultConfig())
+			a.editor = newProfileEditor(core.Profile{ID: "p", Name: "Test", Snippets: []string{"s"}}, core.DefaultConfig())
 		}
 		view.Frame()
 		view.Frame()

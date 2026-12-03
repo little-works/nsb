@@ -13,11 +13,16 @@ func move(o Object, from, to string) {
 	}
 }
 func take(o Object, k string) any { v := o[k]; delete(o, k); return v }
-func parseClash(r Remote, o Object, multi bool, s Snapshot) (Snapshot, error) {
+
+// parseClash converts Clash proxies into sing-box outbounds.
+func parseClash(name string, o Object) ([]any, []string) {
+	outbounds := []any{}
+	warnings := []string{}
 	for _, v := range arr(o["proxies"]) {
 		p := obj(v)
 		if p == nil {
-			return s, fmt.Errorf("invalid Clash proxy")
+			warnings = append(warnings, "skipped invalid Clash proxy")
+			continue
 		}
 		kind := str(p["type"])
 		switch kind {
@@ -29,7 +34,7 @@ func parseClash(r Remote, o Object, multi bool, s Snapshot) (Snapshot, error) {
 		switch kind {
 		case "shadowsocks", "vmess", "vless", "trojan", "anytls", "hysteria2", "tuic", "socks", "http":
 		default:
-			s.Warnings = append(s.Warnings, "Skipped unsupported Clash proxy type "+kind)
+			warnings = append(warnings, "skipped unsupported Clash proxy type "+kind)
 			continue
 		}
 		move(p, "port", "server_port")
@@ -165,12 +170,11 @@ func parseClash(r Remote, o Object, multi bool, s Snapshot) (Snapshot, error) {
 			p["tls"] = tls
 		}
 		p["type"] = kind
-		if enabled(r.Keep, "clash", "proxies") {
-			if err := normalizeTag(p, r, multi); err != nil {
-				return s, err
-			}
-			s.Nodes = append(s.Nodes, p)
+		if err := normalizeTag(p, name); err != nil {
+			warnings = append(warnings, err.Error())
+			continue
 		}
+		outbounds = append(outbounds, p)
 	}
-	return s, nil
+	return outbounds, warnings
 }

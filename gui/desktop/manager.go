@@ -58,6 +58,7 @@ func Open(configDir, dataDir string) (*Manager, error) {
 		return nil, e
 	}
 	m := &Manager{store: s, service: core.Service{Store: s, Client: &http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{Proxy: proxyFromSystem}}}, config: c, kernel: NewKernel(dataDir)}
+	core.HookLog = m.appendHookLog
 	if e = m.kernel.Adopt(); e != nil {
 		return nil, e
 	}
@@ -88,8 +89,13 @@ func definition(c core.Config, p core.Profile) string {
 	p.Revision = 0
 	p.UpdateCron = nil
 	p.UpdateIntervalHours = nil
-	template, _ := c.TemplateFor(p)
-	return core.Pretty(p) + template
+	parts := []string{core.Pretty(p)}
+	for _, id := range p.Snippets {
+		if sn, ok := c.Snippet(id); ok {
+			parts = append(parts, core.Pretty(sn))
+		}
+	}
+	return strings.Join(parts, "")
 }
 func (m *Manager) save(c core.Config) error {
 	if e := c.Validate(); e != nil {
@@ -261,7 +267,17 @@ func (m *Manager) generate(ctx context.Context, id string, refresh bool) (string
 		return "", fmt.Errorf("profile not found")
 	}
 	p := m.config.Profiles[i]
-	body, warnings, e := m.service.Generate(ctx, m.config, p, refresh)
+	states := map[string]snippetState{}
+	svc := m.service
+	svc.Observe = func(id string, at uint64, err error) {
+		st := snippetState{At: at, Ok: err == nil}
+		if err != nil {
+			st.Err = err.Error()
+		}
+		states[id] = st
+	}
+	body, warnings, e := svc.Generate(ctx, m.config, p, refresh)
+	m.applySnippetStates(states)
 	p.LastAttemptAt = uint64(time.Now().Unix())
 	p.NextUpdateAt, _ = core.NextUpdate(p, time.Now())
 	if e != nil {
@@ -295,6 +311,69 @@ func (m *Manager) generate(ctx context.Context, id string, refresh bool) (string
 	}
 	return body, nil
 }
+
+type snippetState struct {
+	At  uint64
+	Ok  bool
+	Err string
+}
+
+// applySnippetStates records the outcome of each remote snippet resolution.
+func (m *Manager) applySnippetStates(states map[string]snippetState) {
+	for i := range m.config.Snippets {
+		sn := &m.config.Snippets[i]
+		st, ok := states[sn.ID]
+		if !ok {
+			continue
+		}
+		sn.LastAttemptAt = st.At
+		if st.Ok {
+			sn.UpdatedAt = st.At
+			sn.LastUpdateError = nil
+			continue
+		}
+		msg := st.Err
+		sn.LastUpdateError = &msg
+	}
+}
+
+// RefreshSnippet fetches one remote snippet and invalidates dependent profiles.
+func (m *Manager) RefreshSnippet(ctx context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	sn, ok := m.config.Snippet(id)
+	if !ok {
+		return fmt.Errorf("snippet not found")
+	}
+	if sn.Source != core.SourceRemote {
+		return nil
+	}
+	at := uint64(time.Now().Unix())
+	_, e := m.service.Resolve(ctx, sn, true)
+	state := snippetState{At: at, Ok: e == nil}
+	if e != nil {
+		state.Err = e.Error()
+	}
+	m.applySnippetStates(map[string]snippetState{id: state})
+	if e != nil {
+		if saveErr := m.store.Save(m.config); saveErr != nil {
+			return saveErr
+		}
+		return e
+	}
+	for _, p := range m.config.Profiles {
+		for _, sid := range p.Snippets {
+			if sid == id {
+				if e := m.store.InvalidateProfile(p.ID); e != nil {
+					return e
+				}
+				break
+			}
+		}
+	}
+	return m.store.Save(m.config)
+}
+
 func (m *Manager) Tick(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -337,6 +416,66 @@ func (m *Manager) SaveRuntime(ctx context.Context, id, body string) error {
 	}
 	return nil
 }
+
+// appendHookLog puts hook output into the kernel log the logs page reads.
+func (m *Manager) appendHookLog(line string) {
+	m.kernel.AppendLog("INFO [hook] " + line)
+}
+
+// SnippetPreview returns the source document and the converted fragment of a
+// remote snippet, before its hook runs.
+func (m *Manager) SnippetPreview(ctx context.Context, id string, refresh bool) (string, string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	sn, ok := m.config.Snippet(id)
+	if !ok {
+		return "", "", fmt.Errorf("snippet not found")
+	}
+	f, e := m.service.ResolveRaw(ctx, sn, refresh)
+	if e != nil {
+		return "", "", e
+	}
+	raw := ""
+	if f.Clash != nil {
+		raw = core.Pretty(f.Clash)
+	}
+	return raw, core.Pretty(f.Singbox), nil
+}
+
+// HookInput returns the JSON input a hook receives, without running the hook.
+func (m *Manager) HookInput(ctx context.Context, kind, id string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var input core.Object
+	var e error
+	switch kind {
+	case "snippet":
+		sn, ok := m.config.Snippet(id)
+		if !ok {
+			return "", fmt.Errorf("snippet not found")
+		}
+		input, e = m.service.SnippetHookInput(ctx, sn, false)
+	case "profile":
+		found := false
+		for _, p := range m.config.Profiles {
+			if p.ID == id {
+				input, e = m.service.ProfileHookInput(ctx, m.config, p, false)
+				found = true
+				break
+			}
+		}
+		if !found {
+			return "", fmt.Errorf("profile not found")
+		}
+	default:
+		return "", fmt.Errorf("unknown hook target")
+	}
+	if e != nil {
+		return "", e
+	}
+	return core.Pretty(input), nil
+}
+
 func (m *Manager) ReadRuntime(id string) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

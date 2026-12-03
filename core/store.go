@@ -29,9 +29,15 @@ type preferences struct {
 	AppLanguage string `json:"app_language"`
 	AppTheme    string `json:"app_theme"`
 }
+type snippetRuntime struct {
+	UpdatedAt       uint64  `json:"updated_at"`
+	LastAttemptAt   uint64  `json:"last_attempt_at"`
+	LastUpdateError *string `json:"last_update_error"`
+}
 type runtimeState struct {
 	CurrentProfileID *string                   `json:"current_profile_id"`
 	Profiles         map[string]profileRuntime `json:"profiles"`
+	Snippets         map[string]snippetRuntime `json:"snippets"`
 	SystemProxy      *bool                     `json:"system_proxy_enabled"`
 	Preferences      *struct {
 		SystemProxyEnabled bool `json:"system_proxy_enabled"`
@@ -39,23 +45,10 @@ type runtimeState struct {
 }
 
 var profileRuntimeFields = []string{"updated_at", "next_update_at", "last_attempt_at", "last_update_error", "revision"}
+var snippetRuntimeFields = []string{"updated_at", "last_attempt_at", "last_update_error"}
 
-func (p *profileRuntime) UnmarshalJSON(b []byte) error {
-	b, e := legacyFields(b, "updated_at", "next_update_at", "last_attempt_at")
-	if e != nil {
-		return e
-	}
-	type plain profileRuntime
-	var v plain
-	if e = json.Unmarshal(b, &v); e != nil {
-		return e
-	}
-	*p = profileRuntime(v)
-	return nil
-}
-
-func (s *Store) profilesDir() string  { return filepath.Join(s.ConfigDir, "profiles") }
-func (s *Store) templatesDir() string { return filepath.Join(s.ConfigDir, "templates") }
+func (s *Store) profilesDir() string { return filepath.Join(s.ConfigDir, "profiles") }
+func (s *Store) snippetsDir() string { return filepath.Join(s.ConfigDir, "snippets") }
 
 // Load reads per-entry files from the config directory and machine-local state from the data directory.
 func (s *Store) Load() (Config, error) {
@@ -63,16 +56,21 @@ func (s *Store) Load() (Config, error) {
 	defer s.mu.Unlock()
 	s.writable = false
 	c := DefaultConfig()
-	if _, err := os.Stat(s.profilesDir()); err == nil {
+	_, err := os.Stat(s.profilesDir())
+	fresh := errors.Is(err, os.ErrNotExist)
+	if err == nil {
 		var e error
 		if c.Profiles, e = s.loadProfiles(); e != nil {
 			return c, e
 		}
-		if c.Templates, e = s.loadTemplates(); e != nil {
+		if c.Snippets, e = s.loadSnippets(); e != nil {
 			return c, e
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	} else if !fresh {
 		return c, err
+	}
+	if fresh && len(c.Snippets) == 0 {
+		c.Snippets = append(c.Snippets, Snippet{ID: NewID(), Name: "Default", Source: SourceLocal, Content: DefaultSnippet})
 	}
 	if e := s.loadPreferences(&c); e != nil {
 		return c, e
@@ -109,6 +107,14 @@ func (s *Store) Load() (Config, error) {
 	if !validCurrent {
 		c.CurrentProfileID = nil
 	}
+	for i := range c.Snippets {
+		sn := &c.Snippets[i]
+		if v, ok := rt.Snippets[sn.ID]; ok {
+			sn.UpdatedAt = v.UpdatedAt
+			sn.LastAttemptAt = v.LastAttemptAt
+			sn.LastUpdateError = v.LastUpdateError
+		}
+	}
 	names := map[string]bool{}
 	unique := func(name, fallback string) string {
 		base := strings.TrimSpace(name)
@@ -122,8 +128,8 @@ func (s *Store) Load() (Config, error) {
 		names[v] = true
 		return v
 	}
-	for i := range c.Templates {
-		c.Templates[i].Name = unique(c.Templates[i].Name, "Template")
+	for i := range c.Snippets {
+		c.Snippets[i].Name = unique(c.Snippets[i].Name, "Snippet")
 	}
 	names = map[string]bool{}
 	for i := range c.Profiles {
@@ -188,41 +194,41 @@ func (s *Store) loadProfiles() ([]Profile, error) {
 	return profiles, nil
 }
 
-func (s *Store) loadTemplates() ([]Template, error) {
-	entries, err := os.ReadDir(s.templatesDir())
+func (s *Store) loadSnippets() ([]Snippet, error) {
+	entries, err := os.ReadDir(s.snippetsDir())
 	if errors.Is(err, os.ErrNotExist) {
-		return []Template{}, nil
+		return []Snippet{}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	templates := []Template{}
+	snippets := []Snippet{}
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
 		id := strings.TrimSuffix(entry.Name(), ".json")
 		if !safeID(id) {
-			return nil, fmt.Errorf("invalid template file %q", entry.Name())
+			return nil, fmt.Errorf("invalid snippet file %q", entry.Name())
 		}
-		b, err := os.ReadFile(filepath.Join(s.templatesDir(), entry.Name()))
+		b, err := os.ReadFile(filepath.Join(s.snippetsDir(), entry.Name()))
 		if err != nil {
 			return nil, err
 		}
 		var root Object
 		if err = json.Unmarshal(b, &root); err != nil || root == nil {
-			return nil, fmt.Errorf("template %q must be a JSON object; original file was not modified", id)
+			return nil, fmt.Errorf("snippet %q must be a JSON object; original file was not modified", id)
 		}
-		var t Template
-		if err = json.Unmarshal(b, &t); err != nil {
-			return nil, fmt.Errorf("template %q was not modified: %w", id, err)
+		var sn Snippet
+		if err = json.Unmarshal(b, &sn); err != nil {
+			return nil, fmt.Errorf("snippet %q was not modified: %w", id, err)
 		}
-		if t.ID != id {
+		if sn.ID != id {
 			continue // sync conflict copy; keep the file for the user to inspect
 		}
-		templates = append(templates, t)
+		snippets = append(snippets, sn)
 	}
-	return templates, nil
+	return snippets, nil
 }
 
 func (s *Store) loadRuntime() (runtimeState, error) {
@@ -244,7 +250,7 @@ func (s *Store) loadRuntime() (runtimeState, error) {
 	return rt, nil
 }
 
-// Save writes one file per profile and template, then machine-local state to the data directory.
+// Save writes one file per snippet and profile, then machine-local state to the data directory.
 func (s *Store) Save(c Config) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -254,7 +260,7 @@ func (s *Store) Save(c Config) error {
 	if err := c.Validate(); err != nil {
 		return err
 	}
-	if err := s.saveTemplates(c.Templates); err != nil {
+	if err := s.saveSnippets(c.Snippets); err != nil {
 		return err
 	}
 	if err := s.saveProfiles(c.Profiles); err != nil {
@@ -267,9 +273,13 @@ func (s *Store) Save(c Config) error {
 		CurrentProfileID: c.CurrentProfileID,
 		SystemProxy:      &c.SystemProxyEnabled,
 		Profiles:         map[string]profileRuntime{},
+		Snippets:         map[string]snippetRuntime{},
 	}
 	for _, p := range c.Profiles {
 		rt.Profiles[p.ID] = profileRuntime{p.UpdatedAt, p.NextUpdateAt, p.LastAttemptAt, p.LastUpdateError, p.Revision}
+	}
+	for _, sn := range c.Snippets {
+		rt.Snippets[sn.ID] = snippetRuntime{sn.UpdatedAt, sn.LastAttemptAt, sn.LastUpdateError}
 	}
 	return writeIfChanged(filepath.Join(s.DataDir, "app-runtime.json"), []byte(Pretty(rt)))
 }
@@ -296,22 +306,26 @@ func (s *Store) saveProfiles(profiles []Profile) error {
 	return removeStale(s.profilesDir(), keep)
 }
 
-func (s *Store) saveTemplates(templates []Template) error {
-	if err := os.MkdirAll(s.templatesDir(), 0700); err != nil {
+func (s *Store) saveSnippets(snippets []Snippet) error {
+	if err := os.MkdirAll(s.snippetsDir(), 0700); err != nil {
 		return err
 	}
 	keep := map[string]bool{}
-	for _, t := range templates {
-		if !safeID(t.ID) {
-			return fmt.Errorf("invalid template id %q", t.ID)
+	for _, sn := range snippets {
+		if !safeID(sn.ID) {
+			return fmt.Errorf("invalid snippet id %q", sn.ID)
 		}
-		name := t.ID + ".json"
+		portable := objJSON(sn)
+		for _, k := range snippetRuntimeFields {
+			delete(portable, k)
+		}
+		name := sn.ID + ".json"
 		keep[name] = true
-		if err := writeIfChanged(filepath.Join(s.templatesDir(), name), []byte(Pretty(t))); err != nil {
+		if err := writeIfChanged(filepath.Join(s.snippetsDir(), name), []byte(Pretty(portable))); err != nil {
 			return err
 		}
 	}
-	return removeStale(s.templatesDir(), keep)
+	return removeStale(s.snippetsDir(), keep)
 }
 
 func removeStale(dir string, keep map[string]bool) error {

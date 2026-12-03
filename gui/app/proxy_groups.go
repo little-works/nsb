@@ -234,8 +234,10 @@ func (a *App) proxyGroups(proxies map[string]any) []string {
 	add("PROXY")
 	for _, p := range a.snapshot.Config.Profiles {
 		if a.snapshot.Config.CurrentProfileID != nil && p.ID == *a.snapshot.Config.CurrentProfileID {
-			for _, r := range p.Remotes {
-				add(r.Name)
+			for _, id := range p.Snippets {
+				if sn, ok := a.snapshot.Config.Snippet(id); ok {
+					add(sn.Name)
+				}
 			}
 			break
 		}

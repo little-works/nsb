@@ -8,44 +8,46 @@ import (
 	"time"
 )
 
-//go:embed default-template.json
-var DefaultTemplate string
+//go:embed default-snippet.json
+var DefaultSnippet string
 
-type PortableTemplate struct {
-	Name    string `json:"name"`
-	Content string `json:"content"`
+type PortableSnippet struct {
+	Name    string   `json:"name"`
+	Source  string   `json:"source"`
+	Content string   `json:"content"`
+	URL     string   `json:"url"`
+	Headers []Header `json:"headers"`
+	Hook    *string  `json:"hook"`
 }
+
 type PortableProfile struct {
 	Name                string   `json:"name"`
-	TemplateName        *string  `json:"template_name"`
-	InlineTemplate      *string  `json:"inline_template"`
-	Remotes             []Remote `json:"remotes"`
+	Snippets            []string `json:"snippets"`
 	Hook                *string  `json:"hook"`
 	UpdateIntervalHours *uint32  `json:"update_interval_hours"`
 	UpdateCron          *string  `json:"update_cron"`
 }
+
 type Archive struct {
-	Format    string             `json:"format"`
-	Version   int                `json:"version"`
-	Templates []PortableTemplate `json:"templates"`
-	Profiles  []PortableProfile  `json:"profiles"`
+	Format   string            `json:"format"`
+	Version  int               `json:"version"`
+	Snippets []PortableSnippet `json:"snippets"`
+	Profiles []PortableProfile `json:"profiles"`
 }
 
 func Export(c Config) Archive {
-	a := Archive{Format: "nsb-portable-data", Version: 1, Templates: []PortableTemplate{}, Profiles: []PortableProfile{}}
-	for _, t := range c.Templates {
-		a.Templates = append(a.Templates, PortableTemplate{t.Name, t.Content})
+	a := Archive{Format: "nsb-portable-data", Version: 2, Snippets: []PortableSnippet{}, Profiles: []PortableProfile{}}
+	for _, sn := range c.Snippets {
+		a.Snippets = append(a.Snippets, PortableSnippet{sn.Name, sn.Source, sn.Content, sn.URL, sn.Headers, sn.Hook})
 	}
 	for _, p := range c.Profiles {
-		var name *string
-		for _, t := range c.Templates {
-			if t.ID == p.TemplateID {
-				v := t.Name
-				name = &v
-				break
+		names := []string{}
+		for _, id := range p.Snippets {
+			if sn, ok := c.Snippet(id); ok {
+				names = append(names, sn.Name)
 			}
 		}
-		a.Profiles = append(a.Profiles, PortableProfile{p.Name, name, p.InlineTemplate, p.Remotes, p.Hook, p.UpdateIntervalHours, p.UpdateCron})
+		a.Profiles = append(a.Profiles, PortableProfile{p.Name, names, p.Hook, p.UpdateIntervalHours, p.UpdateCron})
 	}
 	return a
 }
@@ -58,79 +60,66 @@ type ImportReport struct {
 func Import(data []byte, current Config) (Config, ImportReport, error) {
 	c := Clone(current)
 	report := ImportReport{}
-	var raw struct {
-		Format    string            `json:"format"`
-		Version   int               `json:"version"`
-		Templates []json.RawMessage `json:"templates"`
-		Profiles  []json.RawMessage `json:"profiles"`
-	}
-	if e := json.Unmarshal(data, &raw); e != nil {
+	var a Archive
+	if e := json.Unmarshal(data, &a); e != nil {
 		return c, report, e
 	}
-	if raw.Format != "nsb-portable-data" || raw.Version != 1 {
+	if a.Format != "nsb-portable-data" || a.Version != 2 {
 		return c, report, fmt.Errorf("unsupported archive format or version")
 	}
 	skip := func(name string, err error) {
 		report.Skipped++
 		report.Issues = append(report.Issues, name+": "+err.Error())
 	}
-	for _, b := range raw.Templates {
-		var t PortableTemplate
-		if e := json.Unmarshal(b, &t); e != nil {
-			skip("template", e)
+	for _, ps := range a.Snippets {
+		sn := Snippet{ID: NewID(), Name: ps.Name, Source: ps.Source, Content: ps.Content, URL: ps.URL, Headers: ps.Headers, Hook: ps.Hook, UpdatedAt: uint64(time.Now().Unix())}
+		if sn.Source == "" {
+			sn.Source = SourceLocal
+		}
+		if strings.TrimSpace(sn.Name) == "" {
+			skip(sn.Name, fmt.Errorf("missing name"))
 			continue
 		}
-		var o Object
-		if strings.TrimSpace(t.Name) == "" || json.Unmarshal([]byte(t.Content), &o) != nil || o == nil {
-			skip(t.Name, fmt.Errorf("invalid template"))
+		if e := sn.Validate(); e != nil {
+			skip(sn.Name, e)
 			continue
 		}
 		i := -1
-		for j, v := range c.Templates {
-			if v.Name == t.Name {
+		for j, v := range c.Snippets {
+			if v.Name == sn.Name {
 				i = j
 				break
 			}
 		}
 		if i < 0 {
-			c.Templates = append(c.Templates, Template{ID: NewID()})
-			i = len(c.Templates) - 1
+			c.Snippets = append(c.Snippets, sn)
 			report.Added++
 		} else {
+			sn.ID = c.Snippets[i].ID
+			c.Snippets[i] = sn
 			report.Overwritten++
 		}
-		c.Templates[i].Name = t.Name
-		c.Templates[i].Content = t.Content
-		c.Templates[i].UpdatedAt = uint64(time.Now().Unix())
 	}
-	for _, b := range raw.Profiles {
-		var pp PortableProfile
-		if e := json.Unmarshal(b, &pp); e != nil {
-			skip("profile", e)
-			continue
-		}
-		p := Profile{ID: NewID(), Name: pp.Name, InlineTemplate: pp.InlineTemplate, Remotes: pp.Remotes, Hook: pp.Hook, UpdateIntervalHours: pp.UpdateIntervalHours, UpdateCron: pp.UpdateCron}
-		if pp.TemplateName != nil {
-			for _, t := range c.Templates {
-				if t.Name == *pp.TemplateName {
-					p.TemplateID = t.ID
-					break
-				}
+	for _, pp := range a.Profiles {
+		p := Profile{ID: NewID(), Name: pp.Name, Hook: pp.Hook, UpdateIntervalHours: pp.UpdateIntervalHours, UpdateCron: pp.UpdateCron}
+		missing := false
+		for _, name := range pp.Snippets {
+			sn, ok := snippetByName(c.Snippets, name)
+			if !ok {
+				missing = true
+				break
 			}
+			p.Snippets = append(p.Snippets, sn.ID)
 		}
 		if strings.TrimSpace(p.Name) == "" {
 			skip(p.Name, fmt.Errorf("missing name"))
 			continue
 		}
-		if _, e := c.TemplateFor(p); e != nil {
-			skip(p.Name, e)
+		if missing || len(p.Snippets) == 0 {
+			skip(p.Name, fmt.Errorf("missing snippets"))
 			continue
 		}
-		if e := ValidateSchedule(p); e != nil {
-			skip(p.Name, e)
-			continue
-		}
-		if e := (Config{Templates: c.Templates, Profiles: []Profile{p}}).Validate(); e != nil {
+		if e := (Config{Snippets: c.Snippets, Profiles: []Profile{p}}).Validate(); e != nil {
 			skip(p.Name, e)
 			continue
 		}
@@ -155,4 +144,13 @@ func Import(data []byte, current Config) (Config, ImportReport, error) {
 		return current, report, e
 	}
 	return c, report, nil
+}
+
+func snippetByName(snippets []Snippet, name string) (Snippet, bool) {
+	for _, s := range snippets {
+		if s.Name == name {
+			return s, true
+		}
+	}
+	return Snippet{}, false
 }

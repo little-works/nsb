@@ -32,7 +32,7 @@ func (a *App) settingsView(c *ui.Context) {
 			panel(c).Children(func() {
 				section(c, icons["settings"], a.t("General", "常规偏好"))
 				ui.Divider(c)
-				preference(c, a.t("System proxy", "系统代理"), a.t("Use the active profile's HTTP / SOCKS port.", "使用当前订阅的 HTTP / SOCKS 端口。"), func() {
+				preference(c, a.t("System proxy", "系统代理"), a.t("Use the active profile's HTTP / SOCKS port.", "使用当前方案的 HTTP / SOCKS 端口。"), func() {
 					ui.Switch(c, &a.proxy).Label(a.t("System proxy", "系统代理")).OnChange(func() { on := a.proxy; a.saveConfig(func(cfg *core.Config) { cfg.SystemProxyEnabled = on }) })
 				})
 				ui.Divider(c)
@@ -117,7 +117,7 @@ func (a *App) settingsView(c *ui.Context) {
 			panel(c).Children(func() {
 				section(c, icons["archive"], a.t("Data management", "数据管理"))
 				ui.Divider(c)
-				preference(c, a.t("Profiles & templates", "订阅与模板"), a.t("Compatible with NSB portable data v1 archives.", "兼容 NSB portable data v1 备份文件。"), func() {
+				preference(c, a.t("Profiles & snippets", "方案与片段"), a.t("NSB portable data v2 archives.", "NSB portable data v2 备份文件。"), func() {
 					ui.Row(c).Gap(8).Children(func() {
 						ui.Button(c, a.t("Import archive", "导入备份")).OnClick(a.importArchive)
 						ui.Button(c, a.t("Export archive", "导出备份")).OnClick(a.exportArchive)

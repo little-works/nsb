@@ -24,9 +24,13 @@ type App struct {
 	snapshot                      desktop.Snapshot
 	page                          string
 	busy, quitting, quitReady     bool
+	tasks                         int
 	status                        string
 	editor                        *profileEditor
-	template                      *templateEditor
+	snippet                       *snippetEditor
+	hook                          *hookWorkbench
+	previewID, previewRaw         string
+	previewFragment               string
 	runtimeID, runtimeText        string
 	logFilter                     string
 	connectionFilter              string
@@ -52,9 +56,14 @@ type App struct {
 	modeSource                    string
 	connectionsTable              ui.ListState
 	code                          map[string]*codeState
+	jsonNavs                      map[string]*jsonNavState
 	themeSource, languageSource   string
 	themeChoice, languageChoice   int
-	profileFilter, templateFilter string
+	profileFilter, snippetFilter  string
+	snippetBusy                   map[string]bool
+	profileBusy                   map[string]bool
+	updateAll, previewLoading     bool
+	runtimeLoading                bool
 	logLevels                     logSelection
 	latestKernel, latestKernelErr string
 	kernelDownloading             bool
@@ -70,7 +79,7 @@ func appVersion() string {
 func New(m *desktop.Manager) *App {
 	ctx, cancel := context.WithCancel(context.Background())
 	c := m.Config()
-	return &App{manager: m, ctx: ctx, cancel: cancel, snapshot: desktop.Snapshot{Config: c}, page: "proxies", proxy: c.SystemProxyEnabled, language: c.AppLanguage, theme: c.AppTheme, logLevels: logSelection{true, true, true, true, true, true}, delays: map[string]int{}, proxyTesting: map[string]bool{}, proxySingleCancel: map[string]context.CancelFunc{}, proxyGroupTesting: map[string]bool{}, proxyGroupCancel: map[string]context.CancelFunc{}}
+	return &App{manager: m, ctx: ctx, cancel: cancel, snapshot: desktop.Snapshot{Config: c}, page: "proxies", proxy: c.SystemProxyEnabled, language: c.AppLanguage, theme: c.AppTheme, logLevels: logSelection{true, true, true, true, true, true}, delays: map[string]int{}, snippetBusy: map[string]bool{}, profileBusy: map[string]bool{}, proxyTesting: map[string]bool{}, proxySingleCancel: map[string]context.CancelFunc{}, proxyGroupTesting: map[string]bool{}, proxyGroupCancel: map[string]context.CancelFunc{}}
 }
 func (a *App) t(en, zh string) string {
 	if a.language == "zh-CN" {
@@ -159,9 +168,10 @@ func (a *App) Run() error {
 	return mygo.App.Run()
 }
 func (a *App) run(work func() (string, error), done func(string)) {
-	if a.busy || a.quitting {
+	if a.quitting {
 		return
 	}
+	a.tasks++
 	a.busy = true
 	a.status = a.t("Working…", "处理中…")
 	a.workers.Add(1)
@@ -173,7 +183,8 @@ func (a *App) run(work func() (string, error), done func(string)) {
 			if a.quitting {
 				return
 			}
-			a.busy = false
+			a.tasks--
+			a.busy = a.tasks > 0
 			a.updateSnapshot(s)
 			a.modeSource = ""
 			a.proxy = s.Config.SystemProxyEnabled
@@ -189,6 +200,41 @@ func (a *App) run(work func() (string, error), done func(string)) {
 				if done != nil {
 					done(value)
 				}
+			}
+		})
+	}()
+}
+
+// runTask runs work without disabling the page. The control that started the
+// task shows its own progress instead.
+func (a *App) runTask(work func() (any, error), done func(any, error)) {
+	if a.quitting {
+		return
+	}
+	a.workers.Add(1)
+	go func() {
+		defer a.workers.Done()
+		value, err := work()
+		s := a.manager.Poll(a.ctx)
+		a.window.Update(func() {
+			if a.quitting {
+				return
+			}
+			a.updateSnapshot(s)
+			a.modeSource = ""
+			a.proxy = s.Config.SystemProxyEnabled
+			a.syncTrayProxy()
+			a.language = s.Config.AppLanguage
+			mygo.App.SetLocale(a.language)
+			a.theme = s.Config.AppTheme
+			applyTheme(a.theme)
+			if err != nil {
+				a.status = err.Error()
+			} else {
+				a.status = a.t("Done", "已完成")
+			}
+			if done != nil {
+				done(value, err)
 			}
 		})
 	}()
@@ -315,10 +361,18 @@ func (a *App) View(c *ui.Context) {
 				ui.Column(c).Gap(4).Children(func() { ui.Text(c, "Not Sing-Box").FontSize(16).FontWeight(600); muted(c, appVersion()) })
 			})
 			ui.Sidebar(c, &a.page, func() {
-				for _, p := range []struct{ id, en, zh string }{{"proxies", "Proxies", "代理"}, {"profiles", "Profiles", "订阅"}, {"templates", "Templates", "模板"}, {"logs", "Logs", "日志"}, {"connections", "Connections", "连接"}, {"settings", "Settings", "设置"}} {
+				for _, p := range []struct{ id, en, zh string }{{"proxies", "Proxies", "代理"}, {"profiles", "Profiles", "方案"}, {"snippets", "Snippets", "片段"}, {"logs", "Logs", "日志"}, {"connections", "Connections", "连接"}, {"settings", "Settings", "设置"}} {
 					ui.SidebarItem(c, p.id, icons[p.id], a.t(p.en, p.zh)).Height(42).Radius(6).Padding(10, 12).Gap(12)
 				}
-			}).FillWidth().Grow(1).Padding(0).Gap(5).Background(ui.Transparent).OnChange(func() { a.runtimeID = ""; a.editor = nil; a.template = nil; a.code = nil })
+			}).FillWidth().Grow(1).Padding(0).Gap(5).Background(ui.Transparent).OnChange(func() {
+				a.runtimeID = ""
+				a.editor = nil
+				a.snippet = nil
+				a.previewID = ""
+				a.code = nil
+				a.jsonNavs = nil
+				a.hook = nil
+			})
 			panel(c).Padding(14).Gap(12).Background(c.Theme().Background).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					color := c.Theme().TextMuted
@@ -366,14 +420,14 @@ func (a *App) View(c *ui.Context) {
 					}
 				}
 			})
-			body := ui.Column(c).Grow(1).MinHeight(0).FillWidth().Disabled(a.busy)
+			body := ui.Column(c).Grow(1).MinHeight(0).FillWidth()
 			body.Children(func() {
 				c.Key(a.page)
 				switch a.page {
 				case "profiles":
 					a.profilesView(c)
-				case "templates":
-					a.templatesView(c)
+				case "snippets":
+					a.snippetsView(c)
 				case "logs":
 					a.logsView(c)
 				case "connections":
@@ -400,9 +454,18 @@ func (a *App) View(c *ui.Context) {
 func (a *App) pageTitle() string {
 	switch a.page {
 	case "profiles":
-		return a.t("Profiles", "订阅管理")
-	case "templates":
-		return a.t("Templates", "模板管理")
+		if a.hook != nil {
+			return a.t("Hook workbench", "钩子调试")
+		}
+		return a.t("Profiles", "方案管理")
+	case "snippets":
+		if a.hook != nil {
+			return a.t("Hook workbench", "钩子调试")
+		}
+		if a.previewID != "" {
+			return a.t("Snippet preview", "解析预览")
+		}
+		return a.t("Snippets", "片段管理")
 	case "logs":
 		return a.t("Kernel logs", "内核日志")
 	case "connections":

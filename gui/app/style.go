@@ -19,7 +19,7 @@ func svg(path string) *ui.SVG {
 var icons = map[string]*ui.SVG{
 	"proxies":     svg(`<circle cx="6" cy="17" r="3"/><circle cx="18" cy="7" r="3"/><path d="M6 14V7a3 3 0 0 1 3-3h2m7 6v7a3 3 0 0 1-3 3h-2M9 17l6-10"/>`),
 	"profiles":    svg(`<rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 8h8m-8 4h5m-5 4h3"/><circle cx="16" cy="16" r="1"/>`),
-	"templates":   svg(`<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 10h16m-10 0v10M8 7h.01m3 0h.01"/>`),
+	"snippets":    svg(`<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 10h16m-10 0v10M8 7h.01m3 0h.01"/>`),
 	"logs":        svg(`<rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/>`),
 	"connections": svg(`<rect x="3" y="9" width="5" height="6" rx="1.5"/><rect x="16" y="3" width="5" height="6" rx="1.5"/><rect x="16" y="15" width="5" height="6" rx="1.5"/><path d="M8 12h4m4-6h-4v12h4"/>`),
 	"settings":    svg(`<path d="M4 7h4m4 0h8M4 17h8m4 0h4"/><circle cx="10" cy="7" r="2"/><circle cx="14" cy="17" r="2"/>`),
@@ -104,6 +104,12 @@ func iconButton(c *ui.Context, icon *ui.SVG, label string) ui.Element {
 	})
 }
 
+func busyIcon(c *ui.Context) ui.Element {
+	return ui.ButtonBase(c).Size(36, 36).Radius(6).Disabled(true).Children(func() {
+		ui.Spinner(c).Size(16, 16)
+	})
+}
+
 func textIconButton(c *ui.Context, icon *ui.SVG, label string) ui.Element {
 	b := ui.ButtonBase(c).Size(36, 36).Radius(6).Label(label).Tooltip(label).TextColor(c.Theme().TextMuted)
 	if b.Pressed() {
@@ -113,6 +119,17 @@ func textIconButton(c *ui.Context, icon *ui.SVG, label string) ui.Element {
 	}
 	return b.Children(func() { ui.Icon(c, icon).Size(18, 18) })
 }
+// deleteButton marks a destructive row action with the danger color.
+func deleteButton(c *ui.Context, label string) ui.Element {
+	b := ui.ButtonBase(c).Size(36, 36).Radius(6).Label(label).Tooltip(label).TextColor(c.Theme().Danger)
+	if b.Pressed() {
+		b.Background(c.Theme().SurfacePressed)
+	} else if b.Hovered() {
+		b.Background(c.Theme().SurfaceHover)
+	}
+	return b.Children(func() { ui.Icon(c, icons["delete"]).Size(18, 18) })
+}
+
 func section(c *ui.Context, icon *ui.SVG, title string) {
 	ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 		ui.Icon(c, icon).Size(20, 20).TextColor(c.Theme().TextMuted)
@@ -141,18 +158,23 @@ func bytesLabel(v any) string {
 }
 
 type codeState struct {
-	target *string
-	source string
-	editor editor.State
+	target   *string
+	source   string
+	readOnly bool
+	editor   editor.State
 }
 
 func (a *App) codeEditor(c *ui.Context, key string, value *string, language string) ui.Element {
+	return a.codeEditorWith(c, key, value, language, false)
+}
+
+func (a *App) codeEditorWith(c *ui.Context, key string, value *string, language string, readOnly bool) ui.Element {
 	if a.code == nil {
 		a.code = map[string]*codeState{}
 	}
 	s := a.code[key]
-	if s == nil || s.target != value {
-		s = &codeState{target: value, source: *value, editor: editor.State{Buffer: editor.NewBuffer(*value), SoftWrap: true, TabSize: 2, NoScrollPastEnd: true, Label: language}}
+	if s == nil || s.target != value || s.readOnly != readOnly {
+		s = &codeState{target: value, source: *value, readOnly: readOnly, editor: editor.State{Buffer: editor.NewBuffer(*value), SoftWrap: true, TabSize: 2, NoScrollPastEnd: true, Label: language, ReadOnly: readOnly}}
 		s.editor.Buffer.SetLanguage(editor.LanguageFor("source." + language))
 		a.code[key] = s
 	} else if *value != s.source {

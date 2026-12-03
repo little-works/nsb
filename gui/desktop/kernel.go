@@ -51,6 +51,19 @@ func (k *Kernel) workspace(name string) string {
 	return filepath.Join(k.dir, "runtime", "workspace", name)
 }
 func (k *Kernel) LogPath() string { return filepath.Join(k.dir, "logs", "sing-box.log") }
+
+// AppendLog writes one application line into the log the logs page reads.
+func (k *Kernel) AppendLog(line string) {
+	if e := os.MkdirAll(filepath.Dir(k.LogPath()), 0700); e != nil {
+		return
+	}
+	f, e := os.OpenFile(k.LogPath(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+	if e != nil {
+		return
+	}
+	fmt.Fprintf(f, "%s %s\n", time.Now().Format("2006-01-02T15:04:05"), line)
+	_ = f.Close()
+}
 func (k *Kernel) Running() bool {
 	if !k.running {
 		return false

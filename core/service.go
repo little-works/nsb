@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,19 +14,22 @@ import (
 type Service struct {
 	Client *http.Client
 	Store  *Store
+	// Observe reports each snippet resolution so the desktop can keep runtime
+	// status for remote snippets.
+	Observe func(id string, at uint64, err error)
 }
 
-func (s Service) Download(ctx context.Context, r Remote) (string, error) {
-	u, e := url.Parse(r.URL)
+func (s Service) Download(ctx context.Context, name, address string, headers []Header) (string, error) {
+	u, e := url.Parse(address)
 	if e != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return "", fmt.Errorf("invalid subscription URL")
 	}
-	req, e := http.NewRequestWithContext(ctx, http.MethodGet, r.URL, nil)
+	req, e := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if e != nil {
 		return "", e
 	}
 	req.Header.Set("User-Agent", "ClashforWindows/0.20.16 clash-verge/2.5.2 NSB/0.1.0")
-	for _, h := range r.Headers {
+	for _, h := range headers {
 		req.Header.Set(strings.TrimSpace(h.Key), h.Value)
 	}
 	client := s.Client
@@ -34,11 +38,11 @@ func (s Service) Download(ctx context.Context, r Remote) (string, error) {
 	}
 	resp, e := client.Do(req)
 	if e != nil {
-		return "", fmt.Errorf("download remote %s failed: %w", r.Name, e)
+		return "", fmt.Errorf("download %s failed: %w", name, e)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("remote %s returned HTTP %d", r.Name, resp.StatusCode)
+		return "", fmt.Errorf("%s returned HTTP %d", name, resp.StatusCode)
 	}
 	b, e := io.ReadAll(io.LimitReader(resp.Body, 32<<20+1))
 	if e != nil {
@@ -49,45 +53,134 @@ func (s Service) Download(ctx context.Context, r Remote) (string, error) {
 	}
 	return string(b), nil
 }
-func (s Service) Generate(ctx context.Context, c Config, p Profile, refresh bool) (string, []string, error) {
-	template, e := c.TemplateFor(p)
+
+// Resolve turns one snippet into a fragment, fetching remote content when needed
+// and running the snippet hook before composition.
+func (s Service) Resolve(ctx context.Context, sn Snippet, refresh bool) (Fragment, error) {
+	f, e := s.ResolveRaw(ctx, sn, refresh)
 	if e != nil {
-		return "", nil, e
+		return f, e
 	}
-	snapshots := []Snapshot{}
-	warnings := []string{}
-	for _, r := range p.Remotes {
-		if e = ctx.Err(); e != nil {
-			return "", nil, e
+	return s.transform(ctx, sn, f)
+}
+
+// ResolveRaw resolves a snippet without running its hook, for previews.
+func (s Service) ResolveRaw(ctx context.Context, sn Snippet, refresh bool) (Fragment, error) {
+	if sn.Source == SourceLocal {
+		var o Object
+		if e := json.Unmarshal([]byte(sn.Content), &o); e != nil || o == nil {
+			return Fragment{}, fmt.Errorf("snippet %s must be a JSON object", sn.Name)
 		}
-		var body string
-		if !refresh && s.Store != nil {
-			body, _ = s.Store.ReadRemote(r.URL)
-		}
-		if body == "" {
-			body, e = s.Download(ctx, r)
-			if e != nil {
-				return "", nil, e
-			}
-		}
-		snap, e := ParseRemote(r, body, len(p.Remotes) > 1)
+		return Fragment{Name: sn.Name, Source: sn.Source, Singbox: o, Warnings: []string{}}, nil
+	}
+	var body string
+	if !refresh && s.Store != nil {
+		body, _ = s.Store.ReadRemote(sn.URL)
+	}
+	if body == "" {
+		var e error
+		body, e = s.Download(ctx, sn.Name, sn.URL, sn.Headers)
 		if e != nil {
-			return "", nil, fmt.Errorf("%s: %w", r.Name, e)
+			return Fragment{}, e
 		}
-		if s.Store != nil {
-			if e = s.Store.WriteRemote(r.URL, body); e != nil {
-				return "", nil, e
-			}
+	}
+	f, e := ParseFragment(sn, body)
+	if e != nil {
+		return Fragment{}, fmt.Errorf("%s: %w", sn.Name, e)
+	}
+	if s.Store != nil {
+		if e = s.Store.WriteRemote(sn.URL, body); e != nil {
+			return Fragment{}, e
 		}
-		snapshots = append(snapshots, snap)
-		warnings = append(warnings, snap.Warnings...)
+	}
+	return f, nil
+}
+
+func (s Service) transform(ctx context.Context, sn Snippet, f Fragment) (Fragment, error) {
+	if sn.Hook == nil || strings.TrimSpace(*sn.Hook) == "" {
+		return f, nil
+	}
+	out, e := RunHook(ctx, *sn.Hook, "onSnippet", snippetHookInput(sn, f))
+	if e != nil {
+		return f, fmt.Errorf("snippet %s: %w", sn.Name, e)
+	}
+	f.Singbox = out
+	return f, nil
+}
+
+func snippetHookInput(sn Snippet, f Fragment) Object {
+	input := Object{"snippet": Object{"name": sn.Name, "source": sn.Source}, "singbox": f.Singbox, "remote": nil}
+	if sn.Source == SourceRemote {
+		input["remote"] = Object{"url": sn.URL, "format": f.Format}
+		if f.Clash != nil {
+			input["clash"] = f.Clash
+		}
+	}
+	return input
+}
+
+// SnippetHookInput resolves a snippet without its hook, for the hook editor.
+func (s Service) SnippetHookInput(ctx context.Context, sn Snippet, refresh bool) (Object, error) {
+	f, e := s.ResolveRaw(ctx, sn, refresh)
+	if e != nil {
+		return nil, e
+	}
+	return snippetHookInput(sn, f), nil
+}
+
+func (s Service) fragments(ctx context.Context, c Config, p Profile, refresh bool) ([]Fragment, []string, error) {
+	fragments := []Fragment{}
+	warnings := []string{}
+	for _, id := range p.Snippets {
+		if e := ctx.Err(); e != nil {
+			return nil, warnings, e
+		}
+		sn, ok := c.Snippet(id)
+		if !ok {
+			return nil, warnings, fmt.Errorf("profile %s references a missing snippet", p.Name)
+		}
+		f, e := s.Resolve(ctx, sn, refresh)
+		if s.Observe != nil && sn.Source == SourceRemote {
+			s.Observe(id, uint64(time.Now().Unix()), e)
+		}
+		if e != nil {
+			return nil, warnings, e
+		}
+		warnings = append(warnings, f.Warnings...)
+		fragments = append(fragments, f)
+	}
+	return fragments, warnings, nil
+}
+
+// ProfileHookInput composes a profile without its hook, for the hook editor.
+func (s Service) ProfileHookInput(ctx context.Context, c Config, p Profile, refresh bool) (Object, error) {
+	fragments, _, e := s.fragments(ctx, c, p, refresh)
+	if e != nil {
+		return nil, e
+	}
+	config, _, e := Compose(fragments)
+	if e != nil {
+		return nil, e
+	}
+	snippets := []any{}
+	for _, f := range fragments {
+		snippets = append(snippets, Object{"name": f.Name, "source": f.Source})
+	}
+	return Object{"singbox": config, "snippets": snippets}, nil
+}
+
+func (s Service) Generate(ctx context.Context, c Config, p Profile, refresh bool) (string, []string, error) {
+	fragments, warnings, e := s.fragments(ctx, c, p, refresh)
+	if e != nil {
+		return "", warnings, e
 	}
 	hook := ""
 	if p.Hook != nil {
 		hook = *p.Hook
 	}
-	result, e := BuildConfig(ctx, template, snapshots, hook, len(snapshots) > 1)
-	return result, warnings, e
+	body, more, e := BuildConfig(ctx, fragments, hook)
+	warnings = append(warnings, more...)
+	return body, warnings, e
 }
 
 func ValidateSchedule(p Profile) error {

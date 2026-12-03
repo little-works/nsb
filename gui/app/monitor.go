@@ -85,7 +85,7 @@ func (a *App) proxiesView(c *ui.Context) {
 		if !a.snapshot.Running {
 			pageContent(c).Grow(1).MinHeight(0).Children(func() {
 				panel(c).Grow(1).Justify(ui.Center).Children(func() {
-					emptyState(c, icons["proxies"], a.t("Ready when you are", "准备连接网络"), a.t("Select a profile, then click Restart kernel in the sidebar.", "在「订阅」中选择配置，然后点击左下角的「重启内核」。"))
+					emptyState(c, icons["proxies"], a.t("Ready when you are", "准备连接网络"), a.t("Select a profile, then click Restart kernel in the sidebar.", "在「方案」中选择配置，然后点击左下角的「重启内核」。"))
 				})
 			})
 			return
@@ -189,7 +189,7 @@ func (a *App) proxiesView(c *ui.Context) {
 					})
 				}
 				if shown == 0 {
-					emptyState(c, icons["proxies"], a.t("No matching nodes", "没有匹配的节点"), a.t("Try another search or update your subscription.", "试试其他关键词，或更新你的订阅。"))
+					emptyState(c, icons["proxies"], a.t("No matching nodes", "没有匹配的节点"), a.t("Try another search or update your subscription.", "试试其他关键词，或更新你的方案。"))
 				}
 			})
 		})
@@ -219,14 +219,14 @@ func (a *App) logsView(c *ui.Context) {
 		})
 		pageContent(c).Grow(1).MinHeight(0).Children(func() {
 			panel(c).Grow(1).MinHeight(0).Padding(1).Gap(0).Label("Log panel").Children(func() {
+				lines := filterLogs(a.snapshot.Logs, a.logFilter, a.logLevels)
+				if len(lines) == 0 {
+					ui.Column(c).Fill().Justify(ui.Center).Children(func() {
+						emptyState(c, icons["logs"], a.t("No matching logs", "暂无匹配的日志"), a.t("Change your filter or wait for kernel output.", "调整筛选条件，或等待内核输出日志。"))
+					})
+					return
+				}
 				pageScroll(c).Children(func() {
-					lines := filterLogs(a.snapshot.Logs, a.logFilter, a.logLevels)
-					if len(lines) == 0 {
-						ui.Column(c).Grow(1).Justify(ui.Center).Children(func() {
-							emptyState(c, icons["logs"], a.t("No matching logs", "暂无匹配的日志"), a.t("Change your filter or wait for kernel output.", "调整筛选条件，或等待内核输出日志。"))
-						})
-						return
-					}
 					ui.Column(c).FillWidth().Padding(16, 18).Gap(5).Selectable().Children(func() {
 						for _, line := range lines {
 							color := c.Theme().TextMuted

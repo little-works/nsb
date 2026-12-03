@@ -148,7 +148,7 @@ func TestManagerStartsKernelWithRelativeDirectories(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if err := m.kernel.Start(ctx, core.DefaultTemplate, "", false); err != nil {
+	if err := m.kernel.Start(ctx, core.DefaultSnippet, "", false); err != nil {
 		t.Fatal(err)
 	}
 	if !m.kernel.Running() || !strings.Contains(m.kernel.LogTail(), "test kernel started") {
@@ -160,7 +160,7 @@ func TestKernelLifecycleAndAdoption(t *testing.T) {
 	k := helperKernel(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if e := k.Start(ctx, core.DefaultTemplate, "", false); e != nil {
+	if e := k.Start(ctx, core.DefaultSnippet, "", false); e != nil {
 		t.Fatal(e)
 	}
 	if !k.Running() {
@@ -213,9 +213,9 @@ func TestManagerGenerateActivateAndSchedule(t *testing.T) {
 	}
 	m.kernel = k
 	c := m.Config()
-	inline := core.DefaultTemplate
 	hours := uint32(1)
-	c.Profiles = []core.Profile{{ID: "p", Name: "Main", InlineTemplate: &inline, Remotes: []core.Remote{}, UpdateIntervalHours: &hours}}
+	c.Snippets = []core.Snippet{{ID: "s", Name: "Base", Source: core.SourceLocal, Content: core.DefaultSnippet}}
+	c.Profiles = []core.Profile{{ID: "p", Name: "Main", Snippets: []string{"s"}, UpdateIntervalHours: &hours}}
 	if e = m.Save(c); e != nil {
 		t.Fatal(e)
 	}
@@ -274,8 +274,8 @@ func TestEditingInvalidatesGeneratedCache(t *testing.T) {
 		t.Fatal(e)
 	}
 	cfg := m.Config()
-	inline := `{"outbounds":[],"log":{"level":"info"}}`
-	cfg.Profiles = []core.Profile{{ID: "p", Name: "Main", InlineTemplate: &inline, Remotes: []core.Remote{}}}
+	cfg.Snippets = []core.Snippet{{ID: "s", Name: "Base", Source: core.SourceLocal, Content: `{"outbounds":[],"log":{"level":"info"}}`}}
+	cfg.Profiles = []core.Profile{{ID: "p", Name: "Main", Snippets: []string{"s"}}}
 	if e = m.Save(cfg); e != nil {
 		t.Fatal(e)
 	}
@@ -283,8 +283,7 @@ func TestEditingInvalidatesGeneratedCache(t *testing.T) {
 		t.Fatal(e)
 	}
 	if e = m.Edit(func(c *core.Config) error {
-		value := `{"outbounds":[],"log":{"level":"debug"}}`
-		c.Profiles[0].InlineTemplate = &value
+		c.Snippets[0].Content = `{"outbounds":[],"log":{"level":"debug"}}`
 		return nil
 	}); e != nil {
 		t.Fatal(e)

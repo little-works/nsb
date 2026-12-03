@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
-	"strconv"
 	"strings"
 )
 
@@ -16,41 +15,31 @@ type Header struct {
 	Key   string `json:"key"`
 	Value string `json:"value"`
 }
-type Remote struct {
-	Name    string   `json:"name"`
-	URL     string   `json:"url"`
-	Headers []Header `json:"headers"`
-	Format  string   `json:"format"`
-	Keep    Object   `json:"keep"`
-}
 
-func DefaultKeep() Object { return Object{"outbounds": true, "clash": Object{"proxies": true}} }
-func (r *Remote) UnmarshalJSON(b []byte) error {
-	type plain Remote
-	p := plain{Format: "clash", Keep: DefaultKeep(), Headers: []Header{}}
-	if err := json.Unmarshal(b, &p); err != nil {
-		return err
-	}
-	keep := DefaultKeep()
-	merge(keep, p.Keep)
-	p.Keep = keep
-	*r = Remote(p)
-	return nil
-}
-func NewID() string {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		panic(err)
-	}
-	return hex.EncodeToString(b[:])
+const (
+	SourceLocal  = "local"
+	SourceRemote = "remote"
+)
+
+// Snippet is one sing-box fragment. A local snippet carries JSON edited in the
+// app; a remote snippet is resolved from a subscription URL.
+type Snippet struct {
+	ID              string   `json:"id"`
+	Name            string   `json:"name"`
+	Source          string   `json:"source"`
+	Content         string   `json:"content,omitempty"`
+	URL             string   `json:"url,omitempty"`
+	Headers         []Header `json:"headers,omitempty"`
+	Hook            *string  `json:"hook,omitempty"`
+	UpdatedAt       uint64   `json:"updated_at"`
+	LastAttemptAt   uint64   `json:"last_attempt_at"`
+	LastUpdateError *string  `json:"last_update_error"`
 }
 
 type Profile struct {
 	ID                  string   `json:"id"`
 	Name                string   `json:"name"`
-	TemplateID          string   `json:"template_id"`
-	InlineTemplate      *string  `json:"inline_template"`
-	Remotes             []Remote `json:"remotes"`
+	Snippets            []string `json:"snippets"`
 	Hook                *string  `json:"hook"`
 	UpdateIntervalHours *uint32  `json:"update_interval_hours"`
 	UpdateCron          *string  `json:"update_cron"`
@@ -60,139 +49,89 @@ type Profile struct {
 	LastUpdateError     *string  `json:"last_update_error"`
 	Revision            uint64   `json:"revision"`
 }
-type Template struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Content   string `json:"content"`
-	UpdatedAt uint64 `json:"updated_at"`
-}
+
 type Config struct {
-	AppPort            uint16     `json:"app_port"`
-	SystemProxyEnabled bool       `json:"system_proxy_enabled"`
-	AppLanguage        string     `json:"app_language"`
-	AppTheme           string     `json:"app_theme,omitempty"`
-	Profiles           []Profile  `json:"profiles"`
-	Templates          []Template `json:"templates"`
-	CurrentProfileID   *string    `json:"current_profile_id"`
+	AppPort            uint16    `json:"app_port"`
+	SystemProxyEnabled bool      `json:"system_proxy_enabled"`
+	AppLanguage        string    `json:"app_language"`
+	AppTheme           string    `json:"app_theme,omitempty"`
+	Profiles           []Profile `json:"profiles"`
+	Snippets           []Snippet `json:"snippets"`
+	CurrentProfileID   *string   `json:"current_profile_id"`
+}
+
+func NewID() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(b[:])
 }
 
 func DefaultConfig() Config {
-	return Config{AppPort: 8787, AppLanguage: "zh-CN", AppTheme: "system", Profiles: []Profile{}, Templates: []Template{}}
+	return Config{AppPort: 8787, AppLanguage: "zh-CN", AppTheme: "system", Profiles: []Profile{}, Snippets: []Snippet{}}
 }
 
-func legacyFields(b []byte, timestamps ...string) ([]byte, error) {
-	var fields map[string]json.RawMessage
-	if e := json.Unmarshal(b, &fields); e != nil {
-		return nil, e
-	}
-	for _, k := range timestamps {
-		if raw, ok := fields[k]; ok {
-			var s string
-			if string(raw) == "null" {
-				fields[k] = json.RawMessage("0")
-			} else if json.Unmarshal(raw, &s) == nil {
-				n, _ := strconv.ParseUint(strings.TrimSpace(s), 10, 64)
-				fields[k] = json.RawMessage(strconv.FormatUint(n, 10))
-			}
+func (s Snippet) Validate() error {
+	switch s.Source {
+	case SourceLocal:
+		var o Object
+		if err := json.Unmarshal([]byte(s.Content), &o); err != nil || o == nil {
+			return fmt.Errorf("snippet %q must be a JSON object", s.Name)
 		}
-	}
-	if raw, ok := fields["id"]; ok {
-		var id string
-		if e := json.Unmarshal(raw, &id); e != nil {
-			return nil, e
+	case SourceRemote:
+		u, err := url.Parse(s.URL)
+		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+			return fmt.Errorf("invalid URL for snippet %q", s.Name)
 		}
-		id = strings.TrimSpace(id)
-		if id == "" {
-			id = NewID()
-		}
-		fields["id"], _ = json.Marshal(id)
-	} else {
-		fields["id"], _ = json.Marshal(NewID())
+	default:
+		return fmt.Errorf("invalid source %q in snippet %q", s.Source, s.Name)
 	}
-	return json.Marshal(fields)
-}
-func (p *Profile) UnmarshalJSON(b []byte) error {
-	b, e := legacyFields(b, "updated_at", "next_update_at", "last_attempt_at")
-	if e != nil {
-		return e
-	}
-	type plain Profile
-	var v plain
-	if e = json.Unmarshal(b, &v); e != nil {
-		return e
-	}
-	*p = Profile(v)
 	return nil
 }
-func (t *Template) UnmarshalJSON(b []byte) error {
-	b, e := legacyFields(b, "updated_at")
-	if e != nil {
-		return e
-	}
-	type plain Template
-	var v plain
-	if e = json.Unmarshal(b, &v); e != nil {
-		return e
-	}
-	*t = Template(v)
-	return nil
-}
-func (c Config) TemplateFor(p Profile) (string, error) {
-	if p.InlineTemplate != nil {
-		return *p.InlineTemplate, nil
-	}
-	for _, t := range c.Templates {
-		if t.ID == p.TemplateID {
-			return t.Content, nil
+
+func (c Config) Snippet(id string) (Snippet, bool) {
+	for _, s := range c.Snippets {
+		if s.ID == id {
+			return s, true
 		}
 	}
-	return "", fmt.Errorf("template for %q not found", p.Name)
+	return Snippet{}, false
 }
+
 func (c Config) Validate() error {
 	ids := map[string]bool{}
 	names := map[string]bool{}
-	for _, t := range c.Templates {
-		if t.ID == "" || ids[t.ID] || strings.TrimSpace(t.Name) == "" || names[t.Name] {
-			return fmt.Errorf("invalid or duplicate template: %q", t.Name)
+	for _, s := range c.Snippets {
+		if s.ID == "" || ids[s.ID] || strings.TrimSpace(s.Name) == "" || names[s.Name] {
+			return fmt.Errorf("invalid or duplicate snippet: %q", s.Name)
 		}
-		ids[t.ID] = true
-		names[t.Name] = true
-		var o Object
-		if err := json.Unmarshal([]byte(t.Content), &o); err != nil || o == nil {
-			return fmt.Errorf("invalid template %q", t.Name)
-		}
-	}
-	ids = map[string]bool{}
-	names = map[string]bool{}
-	for _, p := range c.Profiles {
-		if p.ID == "" || ids[p.ID] || strings.TrimSpace(p.Name) == "" || names[p.Name] {
-			return fmt.Errorf("invalid or duplicate profile: %q", p.Name)
-		}
-		ids[p.ID] = true
-		names[p.Name] = true
-		template, err := c.TemplateFor(p)
-		if err != nil {
+		if err := s.Validate(); err != nil {
 			return err
 		}
-		var o Object
-		if json.Unmarshal([]byte(template), &o) != nil || o == nil {
-			return fmt.Errorf("profile %s requires a JSON object template", p.Name)
+		ids[s.ID] = true
+		names[s.Name] = true
+	}
+	profiles := map[string]bool{}
+	profileNames := map[string]bool{}
+	for _, p := range c.Profiles {
+		if p.ID == "" || profiles[p.ID] || strings.TrimSpace(p.Name) == "" || profileNames[p.Name] {
+			return fmt.Errorf("invalid or duplicate profile: %q", p.Name)
 		}
-		seen := map[string]bool{}
-		for _, r := range p.Remotes {
-			u, e := url.Parse(r.URL)
-			if e != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-				return fmt.Errorf("invalid source URL for %s", r.Name)
+		profiles[p.ID] = true
+		profileNames[p.Name] = true
+		if len(p.Snippets) == 0 {
+			return fmt.Errorf("profile %q needs at least one snippet", p.Name)
+		}
+		used := map[string]bool{}
+		for _, id := range p.Snippets {
+			if _, ok := c.Snippet(id); !ok {
+				return fmt.Errorf("profile %q references a missing snippet", p.Name)
 			}
-			if strings.TrimSpace(r.Name) == "" || seen[r.Name] {
-				return fmt.Errorf("source names must be nonempty and unique")
+			if used[id] {
+				return fmt.Errorf("profile %q references the same snippet twice", p.Name)
 			}
-			seen[r.Name] = true
-			switch r.Format {
-			case "", "clash", "singbox", "links":
-			default:
-				return fmt.Errorf("unsupported source format %q", r.Format)
-			}
+			used[id] = true
 		}
 		if err := ValidateSchedule(p); err != nil {
 			return err
@@ -200,6 +139,7 @@ func (c Config) Validate() error {
 	}
 	return nil
 }
+
 func Clone[T any](v T) T {
 	b, err := json.Marshal(v)
 	if err != nil {
@@ -211,15 +151,9 @@ func Clone[T any](v T) T {
 	}
 	return out
 }
+
 func str(v any) string { s, _ := v.(string); return s }
 func obj(v any) Object { o, _ := v.(map[string]any); return o }
 func arr(v any) []any  { a, _ := v.([]any); return a }
-func enabled(o Object, path ...string) bool {
-	var v any = o
-	for _, k := range path {
-		v = obj(v)[k]
-	}
-	b, _ := v.(bool)
-	return b
-}
+
 func Pretty(v any) string { b, _ := json.MarshalIndent(v, "", "  "); return string(b) }

@@ -1,7 +1,6 @@
 package app
 
 import (
-	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -11,26 +10,14 @@ import (
 	"nsb/core"
 )
 
-type remoteEditor struct {
-	ID            string
-	Remote        core.Remote
-	Headers, Keep string
-	Advanced      bool
-}
 type profileEditor struct {
-	Profile                            core.Profile
-	TemplateName, Hook, Interval, Cron string
-	Remotes                            []*remoteEditor
-	HookOpen                           bool
+	Profile              core.Profile
+	Hook, Interval, Cron string
+	Pick                 string
 }
 
 func newProfileEditor(p core.Profile, c core.Config) *profileEditor {
 	e := &profileEditor{Profile: core.Clone(p)}
-	for _, t := range c.Templates {
-		if t.ID == p.TemplateID {
-			e.TemplateName = t.Name
-		}
-	}
 	if p.Hook != nil {
 		e.Hook = *p.Hook
 	}
@@ -40,29 +27,28 @@ func newProfileEditor(p core.Profile, c core.Config) *profileEditor {
 	if p.UpdateIntervalHours != nil {
 		e.Interval = strconv.Itoa(int(*p.UpdateIntervalHours))
 	}
-	for _, r := range p.Remotes {
-		e.addRemote(r)
-	}
-	e.HookOpen = strings.TrimSpace(e.Hook) != ""
 	return e
 }
-func (e *profileEditor) addRemote(r core.Remote) {
-	e.Remotes = append(e.Remotes, &remoteEditor{ID: core.NewID(), Remote: core.Clone(r), Headers: core.Pretty(r.Headers), Keep: core.Pretty(r.Keep)})
-}
+
 func (e *profileEditor) value(c core.Config) (core.Profile, error) {
 	p := core.Clone(e.Profile)
 	p.Name = strings.TrimSpace(p.Name)
-	p.TemplateID = ""
-	for _, t := range c.Templates {
-		if t.Name == e.TemplateName {
-			p.TemplateID = t.ID
+	if p.Name == "" {
+		return p, fmt.Errorf("name is required")
+	}
+	if len(p.Snippets) == 0 {
+		return p, fmt.Errorf("add at least one snippet")
+	}
+	for _, id := range p.Snippets {
+		if _, ok := c.Snippet(id); !ok {
+			return p, fmt.Errorf("profile references a missing snippet")
 		}
 	}
-	p.Hook = nil
-	if strings.TrimSpace(e.Hook) != "" {
-		h := e.Hook
-		p.Hook = &h
+	h := strings.TrimSpace(e.Hook)
+	if h == "" {
+		h = core.ProfileHookTemplate
 	}
+	p.Hook = &h
 	p.UpdateCron = nil
 	if strings.TrimSpace(e.Cron) != "" {
 		v := e.Cron
@@ -77,31 +63,19 @@ func (e *profileEditor) value(c core.Config) (core.Profile, error) {
 		v := uint32(n)
 		p.UpdateIntervalHours = &v
 	}
-	p.Remotes = []core.Remote{}
-	seen := map[string]bool{}
-	for _, r := range e.Remotes {
-		v := core.Clone(r.Remote)
-		v.Name = strings.TrimSpace(v.Name)
-		v.URL = strings.TrimSpace(v.URL)
-		if v.Name == "" || v.URL == "" || seen[v.Name] {
-			return p, fmt.Errorf("source names and URLs are required; names must be unique")
-		}
-		seen[v.Name] = true
-		if err := json.Unmarshal([]byte(r.Headers), &v.Headers); err != nil {
-			return p, fmt.Errorf("headers: %w", err)
-		}
-		if err := json.Unmarshal([]byte(r.Keep), &v.Keep); err != nil || v.Keep == nil {
-			return p, fmt.Errorf("keep fields must be a JSON object")
-		}
-		p.Remotes = append(p.Remotes, v)
-	}
 	return p, core.ValidateSchedule(p)
 }
+
 func field(c *ui.Context, label string, value *string) {
 	ui.Text(c, label).FontSize(13).FontWeight(500)
 	ui.TextInput(c, value).FillWidth().Height(36).Label(label)
 }
+
 func (a *App) profilesView(c *ui.Context) {
+	if a.hook != nil {
+		a.hookView(c)
+		return
+	}
 	if a.runtimeID != "" {
 		a.runtimeView(c)
 		return
@@ -112,34 +86,37 @@ func (a *App) profilesView(c *ui.Context) {
 	}
 	ui.Column(c).Fill().Gap(16).Children(func() {
 		pageToolbar(c).Children(func() {
-			ui.SearchField(c, &a.profileFilter).Label(a.t("Search subscriptions", "搜索订阅")).Width(360).MaxWidth(420).Height(36)
+			ui.SearchField(c, &a.profileFilter).Label(a.t("Search subscriptions", "搜索方案")).Width(360).MaxWidth(420).Height(36)
 			ui.Spacer(c)
-			ui.PrimaryButton(c, a.t("New profile", "新建订阅")).Height(36).OnClick(func() {
-				p := core.Profile{ID: core.NewID(), Name: a.t("New profile", "新订阅"), Remotes: []core.Remote{}}
-				if len(a.snapshot.Config.Templates) > 0 {
-					p.TemplateID = a.snapshot.Config.Templates[0].ID
-				} else {
-					v := core.DefaultTemplate
-					p.InlineTemplate = &v
+			ui.PrimaryButton(c, a.t("New profile", "新建方案")).Height(36).OnClick(func() {
+				if len(a.snapshot.Config.Snippets) == 0 {
+					a.status = a.t("Create a snippet first.", "请先新建片段。")
+					a.page = "snippets"
+					return
 				}
+				p := core.Profile{ID: core.NewID(), Name: a.t("New profile", "新方案"), Snippets: []string{a.snapshot.Config.Snippets[0].ID}, Hook: hookPtr(core.ProfileHookTemplate)}
 				a.editor = newProfileEditor(p, a.snapshot.Config)
 			})
-			ui.Button(c, a.t("Update all", "更新全部")).Height(36).OnClick(func() {
-				a.run(func() (string, error) {
+			ui.Button(c, a.t("Update all", "更新全部")).Height(36).Disabled(a.updateAll).OnClick(func() {
+				if a.updateAll {
+					return
+				}
+				a.updateAll = true
+				a.runTask(func() (any, error) {
 					for _, p := range a.manager.Config().Profiles {
 						if _, e := a.manager.Generate(a.ctx, p.ID, true); e != nil {
-							return "", e
+							return nil, e
 						}
 					}
-					return "", nil
-				}, nil)
+					return nil, nil
+				}, func(any, error) { a.updateAll = false })
 			})
 		})
 		pageScroll(c).Children(func() {
 			pageContent(c).Gap(12).Children(func() {
 				if len(a.snapshot.Config.Profiles) == 0 {
 					panel(c).Children(func() {
-						emptyState(c, icons["profiles"], a.t("No profiles", "暂无订阅"), a.t("Create a profile or import an archive in Settings.", "新建订阅，或在设置中导入备份。"))
+						emptyState(c, icons["profiles"], a.t("No profiles", "暂无方案"), a.t("Create a profile or import an archive in Settings.", "新建方案，或在设置中导入备份。"))
 					})
 				}
 				for _, p := range a.snapshot.Config.Profiles {
@@ -161,7 +138,7 @@ func (a *App) profilesView(c *ui.Context) {
 										ui.Badge(c, a.t("Active", "当前使用")).Background(c.Theme().SurfacePressed).TextColor(c.Theme().Accent)
 									}
 								})
-								info := fmt.Sprintf(a.t("%d sources", "%d 个来源"), len(p.Remotes))
+								info := fmt.Sprintf(a.t("%d snippets", "%d 个片段"), len(p.Snippets))
 								if p.UpdatedAt > 0 {
 									info += " · " + time.Unix(int64(p.UpdatedAt), 0).Format("01-02 15:04")
 								}
@@ -178,18 +155,43 @@ func (a *App) profilesView(c *ui.Context) {
 		})
 	})
 }
+
 func (a *App) profileActions(c *ui.Context, p core.Profile, active bool) {
 	ui.Row(c).Gap(6).Children(func() {
 		textIconButton(c, icons["check"], a.t("Use", "使用")).Disabled(active).OnClick(func() { a.run(func() (string, error) { return "", a.manager.Activate(a.ctx, p.ID) }, nil) })
-		textIconButton(c, icons["refresh"], a.t("Update", "更新")).OnClick(func() { a.run(func() (string, error) { return a.manager.Generate(a.ctx, p.ID, true) }, nil) })
+		if a.profileBusy[p.ID] {
+			busyIcon(c)
+		} else {
+			textIconButton(c, icons["refresh"], a.t("Update", "更新")).OnClick(func() {
+				id := p.ID
+				a.profileBusy[id] = true
+				a.runTask(func() (any, error) {
+					_, e := a.manager.Generate(a.ctx, id, true)
+					return nil, e
+				}, func(any, error) { delete(a.profileBusy, id) })
+			})
+		}
 		textIconButton(c, icons["edit"], a.t("Edit", "编辑")).OnClick(func() { a.editor = newProfileEditor(p, a.snapshot.Config) })
-		textIconButton(c, icons["code"], a.t("Generated config", "生成配置")).OnClick(func() {
-			a.run(func() (string, error) { return a.manager.GeneratedConfig(a.ctx, p.ID) }, func(body string) { a.runtimeID = p.ID; a.runtimeText = body })
+		textIconButton(c, icons["code"], a.t("View config", "查看配置")).OnClick(func() {
+			id := p.ID
+			a.runtimeID, a.runtimeText, a.runtimeLoading = id, "", true
+			a.runTask(func() (any, error) {
+				body, e := a.manager.GeneratedConfig(a.ctx, id)
+				return body, e
+			}, func(v any, err error) {
+				if a.runtimeID != id {
+					return
+				}
+				a.runtimeLoading = false
+				if err == nil {
+					a.runtimeText = v.(string)
+				}
+			})
 		})
-		textIconButton(c, icons["delete"], a.t("Delete", "删除")).OnClick(func() {
-			a.confirm(a.t("Delete profile ", "删除订阅 ")+p.Name+"?", func() {
+		deleteButton(c, a.t("Delete", "删除")).OnClick(func() {
+			a.confirm(a.t("Delete profile ", "删除方案 ")+p.Name+"?", func() {
 				if a.snapshot.Running && active {
-					a.status = a.t("Switch to another profile before deleting the active profile.", "请先切换到其他订阅，再删除当前使用的订阅。")
+					a.status = a.t("Switch to another profile before deleting the active profile.", "请先切换到其他方案，再删除当前使用的方案。")
 					return
 				}
 				a.saveConfig(func(cfg *core.Config) {
@@ -207,6 +209,7 @@ func (a *App) profileActions(c *ui.Context, p core.Profile, active bool) {
 		})
 	})
 }
+
 func (a *App) profileEditorView(c *ui.Context) {
 	e := a.editor
 	ui.Column(c).Fill().Gap(10).Children(func() {
@@ -244,34 +247,13 @@ func (a *App) profileEditorView(c *ui.Context) {
 		pageScroll(c).Children(func() {
 			pageContent(c).Children(func() {
 				panel(c).Gap(12).Children(func() {
-					section(c, icons["profiles"], a.t("Profile configuration", "订阅配置"))
+					section(c, icons["profiles"], a.t("Profile configuration", "方案配置"))
 					ui.Divider(c)
 					ui.Row(c).FillWidth().Gap(16).AlignItems(ui.End).Children(func() {
 						ui.Column(c).Grow(1).MinWidth(0).MaxWidth(320).Gap(6).Children(func() {
 							field(c, a.t("Name", "名称"), &e.Profile.Name)
 						})
-						if e.Profile.InlineTemplate == nil {
-							ui.Column(c).Grow(1).MinWidth(0).Gap(6).Children(func() {
-								ui.Text(c, a.t("Template", "模板")).FontSize(13).FontWeight(500)
-								options := []string{}
-								for _, t := range a.snapshot.Config.Templates {
-									options = append(options, t.Name)
-								}
-								ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-									ui.Select(c, &e.TemplateName, options).Grow(1).MinWidth(0).Height(36).Label(a.t("Template", "模板"))
-									ui.Button(c, a.t("Use inline template", "使用内联模板")).OnClick(func() { v := core.DefaultTemplate; e.Profile.InlineTemplate = &v })
-								})
-							})
-						}
 					})
-					if e.Profile.InlineTemplate != nil {
-						ui.Text(c, a.t("Inline sing-box template (JSON)", "内联 sing-box 模板（JSON）"))
-						a.codeEditor(c, "inline-template", e.Profile.InlineTemplate, "json").Height(200).FillWidth()
-						if len(a.snapshot.Config.Templates) > 0 {
-							ui.Button(c, a.t("Use a saved template", "改用已有模板")).OnClick(func() { e.Profile.InlineTemplate = nil; e.TemplateName = a.snapshot.Config.Templates[0].Name })
-						}
-					}
-					ui.Divider(c)
 					ui.Row(c).FillWidth().Gap(16).Children(func() {
 						ui.Column(c).Width(180).Gap(6).Children(func() {
 							field(c, a.t("Update interval (hours)", "更新间隔（小时）"), &e.Interval)
@@ -282,90 +264,109 @@ func (a *App) profileEditorView(c *ui.Context) {
 					})
 					muted(c, a.t("Blank disables updates. Cron: second minute hour day month weekday; overrides interval.", "留空禁用自动更新。Cron：秒 分 时 日 月 星期，优先于间隔。")).Wrap()
 					ui.Divider(c)
-					section(c, icons["connections"], a.t("Subscription sources", "订阅来源"))
-					muted(c, a.t("Combined in the order shown.", "按下方顺序组合。"))
-					for _, r := range e.Remotes {
-						c.Key(r.ID)
-						panel(c).Padding(16).Gap(10).Background(c.Theme().Background).Children(func() {
-							ui.Row(c).FillWidth().Gap(16).Children(func() {
-								ui.Column(c).Grow(1).MinWidth(0).MaxWidth(320).Gap(6).Children(func() {
-									field(c, a.t("Source name", "来源名称"), &r.Remote.Name)
-								})
-								ui.Column(c).Width(140).Gap(6).Children(func() {
-									ui.Text(c, a.t("Format", "格式")).FontSize(13).FontWeight(500)
-									ui.Select(c, &r.Remote.Format, []string{"clash", "singbox", "links"}).Height(36).FillWidth().Label(a.t("Format", "格式"))
-								})
+					section(c, icons["snippets"], a.t("Snippets", "片段"))
+					muted(c, a.t("Rules match in the order shown; earlier snippets win.", "规则按顺序优先匹配，靠前的片段优先。"))
+					for i, id := range e.Profile.Snippets {
+						sn, ok := a.snapshot.Config.Snippet(id)
+						name := id
+						kind := ""
+						if ok {
+							name = sn.Name
+							kind = a.t("Local", "本地")
+							if sn.Source == core.SourceRemote {
+								kind = a.t("Remote", "远程")
+							}
+						}
+						c.Key(id)
+						ui.Row(c).FillWidth().Padding(10, 12).Gap(10).AlignItems(ui.Center).Background(c.Theme().Background).Radius(6).Children(func() {
+							ui.Text(c, name).FontSize(14).Grow(1).MinWidth(0).SingleLine()
+							muted(c, kind)
+							ui.Button(c, a.t("Up", "上移")).Disabled(i == 0).OnClick(func() {
+								e.Profile.Snippets[i], e.Profile.Snippets[i-1] = e.Profile.Snippets[i-1], e.Profile.Snippets[i]
 							})
-							ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-								ui.Text(c, "URL").FontSize(13).FontWeight(500)
-								ui.TextInput(c, &r.Remote.URL).Grow(1).MinWidth(0).Height(36).Label("URL")
+							ui.Button(c, a.t("Down", "下移")).Disabled(i == len(e.Profile.Snippets)-1).OnClick(func() {
+								e.Profile.Snippets[i], e.Profile.Snippets[i+1] = e.Profile.Snippets[i+1], e.Profile.Snippets[i]
 							})
-							ui.Collapsible(c, a.t("Advanced options", "高级选项"), &r.Advanced, func() {
-								ui.Column(c).FillWidth().Gap(10).Children(func() {
-									muted(c, a.t("Headers (JSON array of key/value)", "请求头（key/value JSON 数组）"))
-									a.codeEditor(c, r.ID+"-headers", &r.Headers, "json").Height(100).FillWidth()
-									muted(c, a.t("Keep fields (JSON; nested flags supported)", "保留字段（JSON，支持嵌套开关）"))
-									a.codeEditor(c, r.ID+"-keep", &r.Keep, "json").Height(150).FillWidth()
-								})
-							}).FillWidth()
-							ui.Row(c).Gap(8).Children(func() {
-								ui.Button(c, a.t("Move up", "上移")).OnClick(func() {
-									for i, v := range e.Remotes {
-										if v.ID == r.ID && i > 0 {
-											e.Remotes[i], e.Remotes[i-1] = e.Remotes[i-1], e.Remotes[i]
-											break
-										}
-									}
-								})
-								ui.Button(c, a.t("Move down", "下移")).OnClick(func() {
-									for i, v := range e.Remotes {
-										if v.ID == r.ID && i+1 < len(e.Remotes) {
-											e.Remotes[i], e.Remotes[i+1] = e.Remotes[i+1], e.Remotes[i]
-											break
-										}
-									}
-								})
-								ui.Spacer(c)
-								ui.Button(c, a.t("Remove source", "移除来源")).OnClick(func() {
-									for i, v := range e.Remotes {
-										if v.ID == r.ID {
-											e.Remotes = append(e.Remotes[:i], e.Remotes[i+1:]...)
-											break
-										}
-									}
-								})
+							ui.Button(c, a.t("Remove", "移除")).OnClick(func() {
+								if len(e.Profile.Snippets) == 1 {
+									a.status = a.t("A profile needs at least one snippet.", "方案至少需要一个片段。")
+									return
+								}
+								e.Profile.Snippets = append(e.Profile.Snippets[:i], e.Profile.Snippets[i+1:]...)
 							})
 						})
 					}
-					ui.Button(c, a.t("Add source", "添加来源")).OnClick(func() {
-						e.addRemote(core.Remote{Name: fmt.Sprintf("source-%d", len(e.Remotes)+1), Format: "clash", Keep: core.DefaultKeep(), Headers: []core.Header{}})
-					})
-					ui.Divider(c)
-					ui.Collapsible(c, a.t("JavaScript hooks", "JavaScript 钩子"), &e.HookOpen, func() {
-						ui.Column(c).FillWidth().Gap(10).Children(func() {
-							muted(c, "onGenerate({singbox, remote/remotes}) · onFinalize({singbox})")
-							a.codeEditor(c, "profile-hook", &e.Hook, "js").Height(230).FillWidth()
+					options := []string{}
+					byName := map[string]string{}
+					used := map[string]bool{}
+					for _, id := range e.Profile.Snippets {
+						used[id] = true
+					}
+					for _, sn := range a.snapshot.Config.Snippets {
+						if !used[sn.ID] {
+							options = append(options, sn.Name)
+							byName[sn.Name] = sn.ID
+						}
+					}
+					if len(options) > 0 {
+						if _, ok := byName[e.Pick]; !ok {
+							e.Pick = options[0]
+						}
+						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+							ui.Select(c, &e.Pick, options).Grow(1).MinWidth(0).Height(36).Label(a.t("Snippet", "片段"))
+							ui.Button(c, a.t("Add snippet", "添加片段")).Height(36).OnClick(func() {
+								if id, ok := byName[e.Pick]; ok {
+									e.Profile.Snippets = append(e.Profile.Snippets, id)
+								}
+							})
 						})
-					}).FillWidth()
+					} else if len(a.snapshot.Config.Snippets) == 0 {
+						muted(c, a.t("Create snippets in the Snippets page first.", "请先在片段页新建片段。"))
+					}
+					ui.Divider(c)
+					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, a.t("JavaScript hook", "JavaScript 钩子")).FontSize(14).FontWeight(500)
+						muted(c, "onGenerate · onFinalize")
+						ui.Spacer(c)
+						ui.Button(c, a.t("Edit hook", "编辑钩子")).OnClick(func() { a.openProfileHook(e) })
+					})
 				})
-
 			})
 		})
 	})
 }
+
 func (a *App) runtimeView(c *ui.Context) {
 	pageContent(c).FillHeight().Gap(10).Children(func() {
 		ui.Row(c).Gap(8).Children(func() {
-			ui.Button(c, a.t("Back", "返回")).OnClick(func() { a.runtimeID = "" })
-			ui.Button(c, a.t("Regenerate", "重新生成")).OnClick(func() {
+			ui.Button(c, a.t("Back", "返回")).OnClick(func() { a.runtimeID, a.runtimeLoading = "", false })
+			ui.Button(c, a.t("Regenerate", "重新生成")).Disabled(a.runtimeLoading).OnClick(func() {
 				id := a.runtimeID
-				a.run(func() (string, error) { return a.manager.Generate(a.ctx, id, false) }, func(body string) { a.runtimeText = body })
+				a.runtimeLoading = true
+				a.runTask(func() (any, error) {
+					body, e := a.manager.Generate(a.ctx, id, false)
+					return body, e
+				}, func(v any, err error) {
+					a.runtimeLoading = false
+					if err == nil {
+						a.runtimeText = v.(string)
+					}
+				})
 			})
-			ui.PrimaryButton(c, a.t("Save config", "保存配置")).OnClick(func() {
+			ui.PrimaryButton(c, a.t("Save config", "保存配置")).Disabled(a.runtimeLoading).OnClick(func() {
 				id, body := a.runtimeID, a.runtimeText
 				a.run(func() (string, error) { return "", a.manager.SaveRuntime(a.ctx, id, body) }, nil)
 			})
 		})
-		a.codeEditor(c, "runtime", &a.runtimeText, "json").Fill()
+		if a.runtimeLoading {
+			panel(c).Grow(1).MinHeight(0).Children(func() {
+				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+					ui.Spinner(c).Size(16, 16)
+					muted(c, a.t("Loading…", "加载中…"))
+				})
+			})
+			return
+		}
+		a.jsonTree(c, "runtime", &a.runtimeText, true, 0)
 	})
 }
