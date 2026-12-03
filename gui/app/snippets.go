@@ -154,19 +154,12 @@ func (a *App) snippetsView(c *ui.Context) {
 								}
 								textIconButton(c, icons["edit"], a.t("Edit", "编辑")).OnClick(func() { a.snippet = newSnippetEditor(s) })
 								deleteButton(c, a.t("Delete", "删除")).OnClick(func() {
+									message := a.t("Delete snippet ", "删除片段 ") + s.Name + "?"
 									if references > 0 {
-										a.status = a.t("Remove this snippet from its profiles first.", "请先在方案中移除该片段。")
-										return
+										message = fmt.Sprintf(a.t("Snippet %s is used by %d profiles. Delete it and remove it from them?", "片段 %s 被 %d 个方案引用，删除后会从这些方案中移除。"), s.Name, references)
 									}
-									a.confirm(a.t("Delete snippet ", "删除片段 ")+s.Name+"?", func() {
-										a.saveConfig(func(cfg *core.Config) {
-											for i, v := range cfg.Snippets {
-												if v.ID == s.ID {
-													cfg.Snippets = append(cfg.Snippets[:i], cfg.Snippets[i+1:]...)
-													break
-												}
-											}
-										})
+									a.confirm(message, func() {
+										a.saveConfig(func(cfg *core.Config) { cfg.RemoveSnippet(s.ID) })
 									})
 								})
 							})

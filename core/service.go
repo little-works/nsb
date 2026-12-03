@@ -131,6 +131,9 @@ func (s Service) SnippetHookInput(ctx context.Context, sn Snippet, refresh bool)
 func (s Service) fragments(ctx context.Context, c Config, p Profile, refresh bool) ([]Fragment, []string, error) {
 	fragments := []Fragment{}
 	warnings := []string{}
+	if len(p.Snippets) == 0 {
+		return nil, warnings, fmt.Errorf("profile %s has no snippets", p.Name)
+	}
 	for _, id := range p.Snippets {
 		if e := ctx.Err(); e != nil {
 			return nil, warnings, e

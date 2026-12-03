@@ -263,3 +263,46 @@ func TestHookLogCapture(t *testing.T) {
 		t.Fatalf("%v", lines)
 	}
 }
+
+func TestEmptyProfileIsAllowed(t *testing.T) {
+	c := Config{
+		Snippets: []Snippet{{ID: "s", Name: "Base", Source: SourceLocal, Content: `{"outbounds":[]}`}},
+		Profiles: []Profile{{ID: "p1", Name: "Empty"}, {ID: "p2", Name: "Main", Snippets: []string{"s"}}},
+	}
+	if e := c.Validate(); e != nil {
+		t.Fatal(e)
+	}
+	if _, _, e := (Service{}).Generate(context.Background(), c, c.Profiles[0], false); e == nil || !strings.Contains(e.Error(), "no snippets") {
+		t.Fatalf("empty profile should report missing snippets, got %v", e)
+	}
+	if _, _, e := (Service{}).Generate(context.Background(), c, c.Profiles[1], false); e != nil {
+		t.Fatal(e)
+	}
+}
+
+func TestRemoveSnippetClearsReferences(t *testing.T) {
+	c := Config{
+		Snippets: []Snippet{
+			{ID: "a", Name: "A", Source: SourceLocal, Content: `{"outbounds":[]}`},
+			{ID: "b", Name: "B", Source: SourceLocal, Content: `{"outbounds":[]}`},
+		},
+		Profiles: []Profile{
+			{ID: "p1", Name: "One", Snippets: []string{"a", "b"}},
+			{ID: "p2", Name: "Two", Snippets: []string{"a"}},
+			{ID: "p3", Name: "Empty"},
+		},
+	}
+	c.RemoveSnippet("a")
+	if len(c.Snippets) != 1 || c.Snippets[0].ID != "b" {
+		t.Fatalf("snippets: %s", Pretty(c.Snippets))
+	}
+	if len(c.Profiles[0].Snippets) != 1 || c.Profiles[0].Snippets[0] != "b" {
+		t.Fatalf("p1: %v", c.Profiles[0].Snippets)
+	}
+	if len(c.Profiles[1].Snippets) != 0 {
+		t.Fatalf("p2: %v", c.Profiles[1].Snippets)
+	}
+	if e := c.Validate(); e != nil {
+		t.Fatal(e)
+	}
+}

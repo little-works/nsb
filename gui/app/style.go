@@ -119,6 +119,7 @@ func textIconButton(c *ui.Context, icon *ui.SVG, label string) ui.Element {
 	}
 	return b.Children(func() { ui.Icon(c, icon).Size(18, 18) })
 }
+
 // deleteButton marks a destructive row action with the danger color.
 func deleteButton(c *ui.Context, label string) ui.Element {
 	b := ui.ButtonBase(c).Size(36, 36).Radius(6).Label(label).Tooltip(label).TextColor(c.Theme().Danger)

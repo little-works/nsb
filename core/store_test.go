@@ -297,3 +297,23 @@ func TestCronYearAndWeekdayCompatibility(t *testing.T) {
 		}
 	}
 }
+
+func TestSaveAllowsEmptyProfile(t *testing.T) {
+	s := testStore(t)
+	if _, e := s.Load(); e != nil {
+		t.Fatal(e)
+	}
+	c := DefaultConfig()
+	c.Snippets = []Snippet{{ID: "s", Name: "S", Source: SourceLocal, Content: `{"outbounds":[]}`}}
+	c.Profiles = []Profile{{ID: "p1", Name: "Empty"}, {ID: "p2", Name: "Main", Snippets: []string{"s"}}}
+	if e := s.Save(c); e != nil {
+		t.Fatal(e)
+	}
+	loaded, e := s.Load()
+	if e != nil {
+		t.Fatal(e)
+	}
+	if len(loaded.Profiles) != 2 {
+		t.Fatalf("profiles: %d", len(loaded.Profiles))
+	}
+}

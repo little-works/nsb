@@ -13,6 +13,7 @@
 
 - 片段是唯一的配置单元：本地片段存 JSON，远程片段存 URL 和请求头；订阅格式按内容自动识别（sing-box JSONC → Clash YAML → 分享链接），Clash 只提取并转换 `proxies`，其余字段交给 `onSnippet` 钩子。
 - 组合按方案中的片段顺序：对象深合并、数组追加，outbounds/rule_set/inbounds/DNS servers 按 tag 去重后者胜；规则先出现优先匹配。多远程片段时 tag 加 `片段名:` 前缀并生成同名选择器，本地片段保持原 tag。
+- 删除片段会从所有引用它的方案中移除该片段；空方案允许保存，生成时报告缺少片段，不阻塞其他方案的编辑。
 - 远程片段在生成和单独刷新时记录最近成功时间与错误，存放在 app-runtime.json 的 snippets 段；片段文件本身不写运行状态。刷新会作废引用它的方案生成缓存。
 - JSON 配置统一用键视图展示：左侧列出当前节点的子键，右侧编辑选中节点并把格式化后的整份文档写回；查看配置可编辑，解析预览只读。根节点键序按 log/dns/inbounds/outbounds/route/experimental 排列。
 - 片段和方案保存时写入默认可运行的钩子框架（片段只有 onSnippet，方案包含 onGenerate 与 onFinalize）；钩子调试页打开时自动按当前输入运行一次，可手动重跑并切换输出、输入、日志。

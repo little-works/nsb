@@ -90,6 +90,26 @@ func (s Snippet) Validate() error {
 	return nil
 }
 
+// RemoveSnippet deletes a snippet and every reference to it.
+func (c *Config) RemoveSnippet(id string) {
+	for i, s := range c.Snippets {
+		if s.ID == id {
+			c.Snippets = append(c.Snippets[:i], c.Snippets[i+1:]...)
+			break
+		}
+	}
+	for i := range c.Profiles {
+		p := &c.Profiles[i]
+		kept := p.Snippets[:0]
+		for _, sid := range p.Snippets {
+			if sid != id {
+				kept = append(kept, sid)
+			}
+		}
+		p.Snippets = kept
+	}
+}
+
 func (c Config) Snippet(id string) (Snippet, bool) {
 	for _, s := range c.Snippets {
 		if s.ID == id {
@@ -120,9 +140,6 @@ func (c Config) Validate() error {
 		}
 		profiles[p.ID] = true
 		profileNames[p.Name] = true
-		if len(p.Snippets) == 0 {
-			return fmt.Errorf("profile %q needs at least one snippet", p.Name)
-		}
 		used := map[string]bool{}
 		for _, id := range p.Snippets {
 			if _, ok := c.Snippet(id); !ok {
