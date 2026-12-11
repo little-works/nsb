@@ -86,11 +86,10 @@ func (a *App) jsonTree(c *ui.Context, key string, target *string, editable bool,
 					crumb(c, label, func() { selectPath(prefix) })
 				}
 			})
-			if st.err != "" {
-				ui.Row(c).FillWidth().Padding(4, 10).Children(func() {
-					ui.Text(c, st.err).FontSize(12).TextColor(c.Theme().Danger).SingleLine()
-				})
-			}
+			// The strip stays mounted so a parse error never shifts or remounts the editor.
+			ui.Row(c).FillWidth().Height(22).Padding(0, 10).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, st.err).FontSize(12).TextColor(c.Theme().Danger).SingleLine()
+			})
 			editor.View(c, &st.ed).Fill()
 		})
 	})
