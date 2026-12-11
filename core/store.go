@@ -131,6 +131,10 @@ func (s *Store) Load() (Config, error) {
 	for i := range c.Snippets {
 		c.Snippets[i].Name = unique(c.Snippets[i].Name, "Snippet")
 	}
+	keys := map[string]bool{}
+	for i := range c.Snippets {
+		c.Snippets[i].Key = UniqueSnippetKey(c.Snippets[i].Key, c.Snippets[i].Name, keys)
+	}
 	names = map[string]bool{}
 	for i := range c.Profiles {
 		c.Profiles[i].Name = unique(c.Profiles[i].Name, "Profile")

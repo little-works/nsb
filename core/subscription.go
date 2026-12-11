@@ -12,6 +12,7 @@ import (
 // Fragment is one resolved snippet: the sing-box object that will be composed.
 // Clash keeps the parsed subscription document so hooks can read the source.
 type Fragment struct {
+	Key      string
 	Name     string
 	Source   string
 	Format   string
@@ -23,7 +24,7 @@ type Fragment struct {
 // ParseFragment converts a subscription body into a sing-box fragment. The
 // format is detected from the body: JSONC, then Clash YAML, then links.
 func ParseFragment(s Snippet, body string) (Fragment, error) {
-	f := Fragment{Name: s.Name, Source: s.Source, Warnings: []string{}}
+	f := Fragment{Key: s.Key, Name: s.Name, Source: s.Source, Warnings: []string{}}
 	if ok, err := parseSingboxBody(&f, s, body); ok {
 		return f, err
 	}

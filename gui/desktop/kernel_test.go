@@ -214,7 +214,7 @@ func TestManagerGenerateActivateAndSchedule(t *testing.T) {
 	m.kernel = k
 	c := m.Config()
 	hours := uint32(1)
-	c.Snippets = []core.Snippet{{ID: "s", Name: "Base", Source: core.SourceLocal, Content: core.DefaultSnippet}}
+	c.Snippets = []core.Snippet{{ID: "s", Key: "base", Name: "Base", Source: core.SourceLocal, Content: core.DefaultSnippet}}
 	c.Profiles = []core.Profile{{ID: "p", Name: "Main", Snippets: []string{"s"}, UpdateIntervalHours: &hours}}
 	if e = m.Save(c); e != nil {
 		t.Fatal(e)
@@ -274,7 +274,7 @@ func TestEditingInvalidatesGeneratedCache(t *testing.T) {
 		t.Fatal(e)
 	}
 	cfg := m.Config()
-	cfg.Snippets = []core.Snippet{{ID: "s", Name: "Base", Source: core.SourceLocal, Content: `{"outbounds":[],"log":{"level":"info"}}`}}
+	cfg.Snippets = []core.Snippet{{ID: "s", Key: "base", Name: "Base", Source: core.SourceLocal, Content: `{"outbounds":[],"log":{"level":"info"}}`}}
 	cfg.Profiles = []core.Profile{{ID: "p", Name: "Main", Snippets: []string{"s"}}}
 	if e = m.Save(cfg); e != nil {
 		t.Fatal(e)

@@ -179,17 +179,22 @@ func dedupeTags(items []any) []any {
 	return out
 }
 
+// snippetInputs exposes each fragment keyed by its snippet key.
+func snippetInputs(fragments []Fragment) Object {
+	out := Object{}
+	for _, f := range fragments {
+		out[f.Key] = Object{"name": f.Name, "source": f.Source, "singbox": f.Singbox}
+	}
+	return out
+}
+
 // BuildConfig composes fragments and runs the profile hook on the result.
 func BuildConfig(ctx context.Context, fragments []Fragment, hook string) (string, []string, error) {
 	config, warnings, err := Compose(fragments)
 	if err != nil {
 		return "", warnings, err
 	}
-	snippets := []any{}
-	for _, f := range fragments {
-		snippets = append(snippets, Object{"name": f.Name, "source": f.Source})
-	}
-	result, err := RunHook(ctx, hook, "onGenerate", Object{"singbox": config, "snippets": snippets})
+	result, err := RunHook(ctx, hook, "onGenerate", Object{"singbox": config, "snippets": snippetInputs(fragments)})
 	if err != nil {
 		return "", warnings, err
 	}

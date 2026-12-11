@@ -16,8 +16,9 @@
 - 删除片段会从所有引用它的方案中移除该片段；空方案允许保存，生成时报告缺少片段，不阻塞其他方案的编辑。
 - 远程片段在生成和单独刷新时记录最近成功时间与错误，存放在 app-runtime.json 的 snippets 段；片段文件本身不写运行状态。刷新会作废引用它的方案生成缓存。
 - JSON 配置统一用键视图展示：左侧列出当前节点的子键，右侧编辑选中节点并把格式化后的整份文档写回；查看配置可编辑，解析预览只读。根节点键序按 log/dns/inbounds/outbounds/route/experimental 排列。
-- 片段和方案保存时写入默认可运行的钩子框架（片段只有 onSnippet，方案包含 onGenerate 与 onFinalize）；钩子调试页打开时自动按当前输入运行一次，可手动重跑并切换输出、输入、日志。
-- 钩子由 moejs 执行，单次 5 秒、64 MiB，禁用 eval/new Function；片段钩子 `onSnippet({snippet, singbox, remote, clash})` 在合并前运行，profile 钩子 `onGenerate({singbox, snippets})` 在合并后运行，内核启动前运行 `onFinalize({singbox})`；`log()` 写入内核日志文件。
+- 片段带唯一的 `key`（缺省按名称生成，冲突加序号），在钩子里作为片段标识；配置校验要求 key 非空且不重复。
+- 片段和方案保存时写入默认可运行的钩子框架（片段只有 onSnippet，方案包含 onGenerate 与 onFinalize）；钩子调试页打开时自动按当前输入运行一次，可手动重跑并切换输出、输入、日志，方案钩子可切换调试 onGenerate 或 onFinalize。
+- 钩子由 moejs 执行，单次 5 秒、64 MiB，禁用 eval/new Function；片段钩子 `onSnippet({snippet, singbox, remote, clash})` 在合并前运行，`snippet` 含 key、name、source；方案钩子 `onGenerate({singbox, snippets})` 在合并后运行，`snippets` 是以片段 key 为键的对象，值为 `{name, source, singbox}`；内核启动前运行 `onFinalize({singbox})`；`log()` 写入内核日志文件。
 
 ## 界面约定
 

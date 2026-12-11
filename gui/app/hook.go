@@ -16,6 +16,7 @@ type hookWorkbench struct {
 	ID      string
 	Title   string
 	Name    string
+	Target  int
 	Source  *string
 	Input   string
 	Output  string
@@ -37,9 +38,12 @@ func (a *App) openSnippetHook(e *snippetEditor) {
 }
 
 func (a *App) openProfileHook(e *profileEditor) {
-	a.hook = &hookWorkbench{Kind: "profile", ID: e.Profile.ID, Title: a.t("Profile hook", "方案钩子"), Name: "onGenerate", Source: &e.Hook}
+	a.hook = &hookWorkbench{Kind: "profile", ID: e.Profile.ID, Title: a.t("Profile hook", "方案钩子"), Name: profileHooks[0], Source: &e.Hook}
 	a.loadHookInput()
 }
+
+// profileHooks are the profile hook functions the debugger can run.
+var profileHooks = []string{"onGenerate", "onFinalize"}
 
 func (a *App) hookTargetExists(kind, id string) bool {
 	if kind == "snippet" {
@@ -72,7 +76,7 @@ func (a *App) loadHookInput() {
 	a.workers.Add(1)
 	go func() {
 		defer a.workers.Done()
-		text, err := a.manager.HookInput(a.ctx, kind, id)
+		text, err := a.manager.HookInput(a.ctx, kind, id, wb.Name)
 		a.window.Update(func() {
 			if a.hook != wb || a.quitting {
 				return
@@ -176,7 +180,13 @@ func (a *App) hookView(c *ui.Context) {
 			})
 			panel(c).Grow(1).MinHeight(0).Children(func() {
 				logs := fmt.Sprintf(a.t("Logs %d", "日志 %d"), len(wb.Logs))
-				ui.Row(c).Children(func() {
+				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+					if wb.Kind == "profile" {
+						ui.Segmented(c, &wb.Target, profileHooks...).OnChange(func() {
+							wb.Name = profileHooks[wb.Target]
+							a.loadHookInput()
+						})
+					}
 					ui.Segmented(c, &wb.View, a.t("Output", "输出"), a.t("Input", "输入"), logs)
 				})
 				switch wb.View {

@@ -71,7 +71,7 @@ func (s Service) ResolveRaw(ctx context.Context, sn Snippet, refresh bool) (Frag
 		if e := json.Unmarshal([]byte(sn.Content), &o); e != nil || o == nil {
 			return Fragment{}, fmt.Errorf("snippet %s must be a JSON object", sn.Name)
 		}
-		return Fragment{Name: sn.Name, Source: sn.Source, Singbox: o, Warnings: []string{}}, nil
+		return Fragment{Key: sn.Key, Name: sn.Name, Source: sn.Source, Singbox: o, Warnings: []string{}}, nil
 	}
 	var body string
 	if !refresh && s.Store != nil {
@@ -109,7 +109,7 @@ func (s Service) transform(ctx context.Context, sn Snippet, f Fragment) (Fragmen
 }
 
 func snippetHookInput(sn Snippet, f Fragment) Object {
-	input := Object{"snippet": Object{"name": sn.Name, "source": sn.Source}, "singbox": f.Singbox, "remote": nil}
+	input := Object{"snippet": Object{"key": sn.Key, "name": sn.Name, "source": sn.Source}, "singbox": f.Singbox, "remote": nil}
 	if sn.Source == SourceRemote {
 		input["remote"] = Object{"url": sn.URL, "format": f.Format}
 		if f.Clash != nil {
@@ -165,11 +165,20 @@ func (s Service) ProfileHookInput(ctx context.Context, c Config, p Profile, refr
 	if e != nil {
 		return nil, e
 	}
-	snippets := []any{}
-	for _, f := range fragments {
-		snippets = append(snippets, Object{"name": f.Name, "source": f.Source})
+	return Object{"singbox": config, "snippets": snippetInputs(fragments)}, nil
+}
+
+// FinalizeHookInput generates a profile for the onFinalize debugger.
+func (s Service) FinalizeHookInput(ctx context.Context, c Config, p Profile, refresh bool) (Object, error) {
+	body, _, e := s.Generate(ctx, c, p, refresh)
+	if e != nil {
+		return nil, e
 	}
-	return Object{"singbox": config, "snippets": snippets}, nil
+	var o Object
+	if e = json.Unmarshal([]byte(body), &o); e != nil {
+		return nil, e
+	}
+	return Object{"singbox": o}, nil
 }
 
 func (s Service) Generate(ctx context.Context, c Config, p Profile, refresh bool) (string, []string, error) {

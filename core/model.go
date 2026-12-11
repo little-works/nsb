@@ -24,7 +24,9 @@ const (
 // Snippet is one sing-box fragment. A local snippet carries JSON edited in the
 // app; a remote snippet is resolved from a subscription URL.
 type Snippet struct {
-	ID              string   `json:"id"`
+	ID string `json:"id"`
+	// Key identifies the snippet inside hooks; it must stay unique.
+	Key             string   `json:"key"`
 	Name            string   `json:"name"`
 	Source          string   `json:"source"`
 	Content         string   `json:"content,omitempty"`
@@ -119,18 +121,42 @@ func (c Config) Snippet(id string) (Snippet, bool) {
 	return Snippet{}, false
 }
 
+// SnippetKey derives a snippet key from its name when none is set.
+func SnippetKey(name string) string {
+	return strings.Join(strings.Fields(strings.TrimSpace(name)), "-")
+}
+
+// UniqueSnippetKey fills a missing key and numbers collisions with earlier entries.
+func UniqueSnippetKey(key, name string, used map[string]bool) string {
+	base := strings.TrimSpace(key)
+	if base == "" {
+		base = SnippetKey(name)
+	}
+	v := base
+	for n := 2; used[v]; n++ {
+		v = fmt.Sprintf("%s-%d", base, n)
+	}
+	used[v] = true
+	return v
+}
+
 func (c Config) Validate() error {
 	ids := map[string]bool{}
 	names := map[string]bool{}
+	keys := map[string]bool{}
 	for _, s := range c.Snippets {
 		if s.ID == "" || ids[s.ID] || strings.TrimSpace(s.Name) == "" || names[s.Name] {
 			return fmt.Errorf("invalid or duplicate snippet: %q", s.Name)
+		}
+		if strings.TrimSpace(s.Key) == "" || keys[s.Key] {
+			return fmt.Errorf("invalid or duplicate snippet key: %q", s.Key)
 		}
 		if err := s.Validate(); err != nil {
 			return err
 		}
 		ids[s.ID] = true
 		names[s.Name] = true
+		keys[s.Key] = true
 	}
 	profiles := map[string]bool{}
 	profileNames := map[string]bool{}

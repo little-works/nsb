@@ -12,7 +12,7 @@ import (
 func exampleConfig() Config {
 	c := DefaultConfig()
 	message := "previous failure"
-	c.Snippets = append(c.Snippets, Snippet{ID: "snippet-1", Name: "Default", Source: SourceLocal, Content: DefaultSnippet, UpdatedAt: 9, LastAttemptAt: 8, LastUpdateError: &message})
+	c.Snippets = append(c.Snippets, Snippet{ID: "snippet-1", Key: "default", Name: "Default", Source: SourceLocal, Content: DefaultSnippet, UpdatedAt: 9, LastAttemptAt: 8, LastUpdateError: &message})
 	c.Profiles = append(c.Profiles, Profile{ID: "profile-1", Name: "Main", Snippets: []string{"snippet-1"}, UpdatedAt: 12, NextUpdateAt: 34, LastAttemptAt: 56, Revision: 7})
 	id := "profile-1"
 	c.CurrentProfileID = &id
@@ -304,7 +304,7 @@ func TestSaveAllowsEmptyProfile(t *testing.T) {
 		t.Fatal(e)
 	}
 	c := DefaultConfig()
-	c.Snippets = []Snippet{{ID: "s", Name: "S", Source: SourceLocal, Content: `{"outbounds":[]}`}}
+	c.Snippets = []Snippet{{ID: "s", Key: "s", Name: "S", Source: SourceLocal, Content: `{"outbounds":[]}`}}
 	c.Profiles = []Profile{{ID: "p1", Name: "Empty"}, {ID: "p2", Name: "Main", Snippets: []string{"s"}}}
 	if e := s.Save(c); e != nil {
 		t.Fatal(e)

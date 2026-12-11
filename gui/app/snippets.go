@@ -49,6 +49,10 @@ func (e *snippetEditor) setSource(source int) {
 func (e *snippetEditor) value() (core.Snippet, error) {
 	s := core.Clone(e.Snippet)
 	s.Name = strings.TrimSpace(s.Name)
+	s.Key = strings.TrimSpace(s.Key)
+	if s.Key == "" {
+		s.Key = core.SnippetKey(s.Name)
+	}
 	h := strings.TrimSpace(e.Hook)
 	if h == "" {
 		h = core.SnippetHookTemplate
@@ -207,6 +211,9 @@ func (a *App) snippetEditorView(c *ui.Context) {
 					ui.Row(c).FillWidth().Gap(16).AlignItems(ui.End).Children(func() {
 						ui.Column(c).Grow(1).MinWidth(0).MaxWidth(320).Gap(6).Children(func() {
 							field(c, a.t("Name", "名称"), &e.Snippet.Name)
+						})
+						ui.Column(c).Width(220).Gap(6).Children(func() {
+							field(c, "Key", &e.Snippet.Key)
 						})
 						ui.Column(c).Width(220).Gap(6).Children(func() {
 							ui.Text(c, a.t("Source", "来源")).FontSize(13).FontWeight(500)

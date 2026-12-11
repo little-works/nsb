@@ -443,7 +443,8 @@ func (m *Manager) SnippetPreview(ctx context.Context, id string, refresh bool) (
 }
 
 // HookInput returns the JSON input a hook receives, without running the hook.
-func (m *Manager) HookInput(ctx context.Context, kind, id string) (string, error) {
+// target selects the profile function: onGenerate or onFinalize.
+func (m *Manager) HookInput(ctx context.Context, kind, id, target string) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var input core.Object
@@ -458,11 +459,16 @@ func (m *Manager) HookInput(ctx context.Context, kind, id string) (string, error
 	case "profile":
 		found := false
 		for _, p := range m.config.Profiles {
-			if p.ID == id {
-				input, e = m.service.ProfileHookInput(ctx, m.config, p, false)
-				found = true
-				break
+			if p.ID != id {
+				continue
 			}
+			found = true
+			if target == "onFinalize" {
+				input, e = m.service.FinalizeHookInput(ctx, m.config, p, false)
+			} else {
+				input, e = m.service.ProfileHookInput(ctx, m.config, p, false)
+			}
+			break
 		}
 		if !found {
 			return "", fmt.Errorf("profile not found")

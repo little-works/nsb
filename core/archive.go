@@ -12,6 +12,7 @@ import (
 var DefaultSnippet string
 
 type PortableSnippet struct {
+	Key     string   `json:"key"`
 	Name    string   `json:"name"`
 	Source  string   `json:"source"`
 	Content string   `json:"content"`
@@ -38,7 +39,7 @@ type Archive struct {
 func Export(c Config) Archive {
 	a := Archive{Format: "nsb-portable-data", Version: 2, Snippets: []PortableSnippet{}, Profiles: []PortableProfile{}}
 	for _, sn := range c.Snippets {
-		a.Snippets = append(a.Snippets, PortableSnippet{sn.Name, sn.Source, sn.Content, sn.URL, sn.Headers, sn.Hook})
+		a.Snippets = append(a.Snippets, PortableSnippet{sn.Key, sn.Name, sn.Source, sn.Content, sn.URL, sn.Headers, sn.Hook})
 	}
 	for _, p := range c.Profiles {
 		names := []string{}
@@ -71,8 +72,12 @@ func Import(data []byte, current Config) (Config, ImportReport, error) {
 		report.Skipped++
 		report.Issues = append(report.Issues, name+": "+err.Error())
 	}
+	keys := map[string]bool{}
+	for _, v := range c.Snippets {
+		keys[v.Key] = true
+	}
 	for _, ps := range a.Snippets {
-		sn := Snippet{ID: NewID(), Name: ps.Name, Source: ps.Source, Content: ps.Content, URL: ps.URL, Headers: ps.Headers, Hook: ps.Hook, UpdatedAt: uint64(time.Now().Unix())}
+		sn := Snippet{ID: NewID(), Key: ps.Key, Name: ps.Name, Source: ps.Source, Content: ps.Content, URL: ps.URL, Headers: ps.Headers, Hook: ps.Hook, UpdatedAt: uint64(time.Now().Unix())}
 		if sn.Source == "" {
 			sn.Source = SourceLocal
 		}
@@ -92,10 +97,13 @@ func Import(data []byte, current Config) (Config, ImportReport, error) {
 			}
 		}
 		if i < 0 {
+			sn.Key = UniqueSnippetKey(sn.Key, sn.Name, keys)
 			c.Snippets = append(c.Snippets, sn)
 			report.Added++
 		} else {
 			sn.ID = c.Snippets[i].ID
+			delete(keys, c.Snippets[i].Key)
+			sn.Key = UniqueSnippetKey(sn.Key, sn.Name, keys)
 			c.Snippets[i] = sn
 			report.Overwritten++
 		}

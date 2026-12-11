@@ -30,7 +30,7 @@ go tool mygo vet .
 
 导入按名称覆盖匹配条目并保留已有 ID；无效条目跳过并显示报告。订阅格式按内容自动识别：依次尝试 sing-box JSONC、Clash YAML、分享链接列表（vless / hysteria2 / anytls / tuic）。Clash 订阅只提取并转换 `proxies`，其余字段由片段钩子处理。片段分为本地与远程两类，方案按片段顺序组合，规则按顺序优先匹配。远程片段可单独刷新，列表中显示最近更新时间与上次解析错误。
 
-钩子使用同步 JavaScript：片段导出 `onSnippet({snippet, singbox, remote, clash})`，方案导出 `onGenerate({singbox, snippets})`，内核启动前导出 `onFinalize({singbox})`。由 moejs 执行，单次最多 5 秒、64 MiB，`log()` 输出到日志页，可随操作取消。片段和方案各有独立的钩子调试页，打开时按当前输入运行一次，可手动重跑，并切换查看输出、输入和 `log()` 记录。Cron 支持秒级六/七字段格式、Sunday=1、可选年份，以及日与星期同时匹配的语义。
+钩子使用同步 JavaScript：片段带唯一的 `key`，片段导出 `onSnippet({snippet, singbox, remote, clash})`，方案导出 `onGenerate({singbox, snippets})`，其中 `snippets` 以片段 `key` 为键，值为片段的名称、来源和 `singbox` 内容；内核启动前导出 `onFinalize({singbox})`。由 moejs 执行，单次最多 5 秒、64 MiB，`log()` 输出到日志页，可随操作取消。片段和方案各有独立的钩子调试页，打开时按当前输入运行一次，可手动重跑，并切换查看输出、输入和 `log()` 记录；方案钩子调试页可切换调试 `onGenerate` 或 `onFinalize`。Cron 支持秒级六/七字段格式、Sunday=1、可选年份，以及日与星期同时匹配的语义。
 
 ## 构建
 

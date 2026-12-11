@@ -229,20 +229,21 @@ func TestHooks(t *testing.T) {
 }
 
 func TestHookInputShapes(t *testing.T) {
-	c := Config{Snippets: []Snippet{{ID: "s", Name: "sub", Source: SourceLocal, Content: `{"outbounds":[]}`}}, Profiles: []Profile{{ID: "p", Name: "Main", Snippets: []string{"s"}}}}
+	c := Config{Snippets: []Snippet{{ID: "s", Key: "sub", Name: "sub", Source: SourceLocal, Content: `{"outbounds":[]}`}}, Profiles: []Profile{{ID: "p", Name: "Main", Snippets: []string{"s"}}}}
 	svc := Service{}
 	in, e := svc.SnippetHookInput(context.Background(), c.Snippets[0], false)
 	if e != nil {
 		t.Fatal(e)
 	}
-	if obj(in["snippet"])["name"] != "sub" || in["singbox"] == nil {
+	if obj(in["snippet"])["name"] != "sub" || obj(in["snippet"])["key"] != "sub" || in["singbox"] == nil {
 		t.Fatalf("%s", Pretty(in))
 	}
 	pin, e := svc.ProfileHookInput(context.Background(), c, c.Profiles[0], false)
 	if e != nil {
 		t.Fatal(e)
 	}
-	if pin["singbox"] == nil || len(arr(pin["snippets"])) != 1 {
+	part := obj(obj(pin["snippets"])["sub"])
+	if pin["singbox"] == nil || part == nil || part["singbox"] == nil {
 		t.Fatalf("%s", Pretty(pin))
 	}
 }
@@ -266,7 +267,7 @@ func TestHookLogCapture(t *testing.T) {
 
 func TestEmptyProfileIsAllowed(t *testing.T) {
 	c := Config{
-		Snippets: []Snippet{{ID: "s", Name: "Base", Source: SourceLocal, Content: `{"outbounds":[]}`}},
+		Snippets: []Snippet{{ID: "s", Key: "base", Name: "Base", Source: SourceLocal, Content: `{"outbounds":[]}`}},
 		Profiles: []Profile{{ID: "p1", Name: "Empty"}, {ID: "p2", Name: "Main", Snippets: []string{"s"}}},
 	}
 	if e := c.Validate(); e != nil {
@@ -283,8 +284,8 @@ func TestEmptyProfileIsAllowed(t *testing.T) {
 func TestRemoveSnippetClearsReferences(t *testing.T) {
 	c := Config{
 		Snippets: []Snippet{
-			{ID: "a", Name: "A", Source: SourceLocal, Content: `{"outbounds":[]}`},
-			{ID: "b", Name: "B", Source: SourceLocal, Content: `{"outbounds":[]}`},
+			{ID: "a", Key: "a", Name: "A", Source: SourceLocal, Content: `{"outbounds":[]}`},
+			{ID: "b", Key: "b", Name: "B", Source: SourceLocal, Content: `{"outbounds":[]}`},
 		},
 		Profiles: []Profile{
 			{ID: "p1", Name: "One", Snippets: []string{"a", "b"}},
