@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
@@ -17,6 +18,7 @@ func svg(path string) *ui.SVG {
 }
 
 var icons = map[string]*ui.SVG{
+	"overview":    svg(`<rect x="3" y="3" width="18" height="18" rx="4"/><path d="M7 16v-4m5 4V7m5 9v-6"/>`),
 	"proxies":     svg(`<circle cx="6" cy="17" r="3"/><circle cx="18" cy="7" r="3"/><path d="M6 14V7a3 3 0 0 1 3-3h2m7 6v7a3 3 0 0 1-3 3h-2M9 17l6-10"/>`),
 	"profiles":    svg(`<rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 8h8m-8 4h5m-5 4h3"/><circle cx="16" cy="16" r="1"/>`),
 	"snippets":    svg(`<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 10h16m-10 0v10M8 7h.01m3 0h.01"/>`),
@@ -36,112 +38,109 @@ var icons = map[string]*ui.SVG{
 	"delete":      svg(`<path d="M3 6h18M9 6V3h6v3M5 6l1 14h12l1-14M10 10v6m4-6v6"/>`),
 }
 
-func setAppTheme(c *ui.Context) {
-	t := *c.Theme()
+func appTheme(base *ui.Theme, locale string) *ui.Theme {
+	t := *base
 	t.Radius = 6
 	t.FontSize = 14
 	t.Spacing = 4
 	t.Font = "Segoe UI"
-	if strings.HasPrefix(c.Locale(), "zh") {
+	if strings.HasPrefix(locale, "zh") {
 		t.Font = "Microsoft YaHei UI"
 	}
 	if t.Dark {
-		t.Background = ui.Hex("#152129")
-		t.Surface = ui.Hex("#1D2D36")
-		t.SurfaceHover = ui.Hex("#283F49")
-		t.SurfacePressed = ui.Hex("#304E57")
-		t.Border = ui.Hex("#3B515D")
-		t.Text = ui.Hex("#E5EDF0")
-		t.TextMuted = ui.Hex("#AEC0CA")
-		t.Accent = ui.Hex("#65D4CF")
-		t.AccentHover = ui.Hex("#8AE3DE")
-		t.AccentPressed = ui.Hex("#4BBDB8")
-		t.AccentText = ui.Hex("#102C32")
-		t.Success = ui.Hex("#7AD6AC")
-		t.Warning = ui.Hex("#EDBD72")
-		t.Danger = ui.Hex("#FF9AA5")
+		t.Background = s.Hex("#152129")
+		t.Surface = s.Hex("#1D2D36")
+		t.SurfaceHover = s.Hex("#283F49")
+		t.SurfacePressed = s.Hex("#304E57")
+		t.Border = s.Hex("#3B515D")
+		t.Text = s.Hex("#E5EDF0")
+		t.TextMuted = s.Hex("#AEC0CA")
+		t.Accent = s.Hex("#65D4CF")
+		t.AccentHover = s.Hex("#8AE3DE")
+		t.AccentPressed = s.Hex("#4BBDB8")
+		t.AccentText = s.Hex("#102C32")
+		t.Success = s.Hex("#7AD6AC")
+		t.Warning = s.Hex("#EDBD72")
+		t.Danger = s.Hex("#FF9AA5")
 	} else {
-		t.Background = ui.Hex("#F5F7F8")
-		t.Surface = ui.Hex("#FFFFFF")
-		t.SurfaceHover = ui.Hex("#EAF3F3")
-		t.SurfacePressed = ui.Hex("#DCECEC")
-		t.Border = ui.Hex("#D5DFE3")
-		t.Text = ui.Hex("#223442")
-		t.TextMuted = ui.Hex("#566977")
-		t.Accent = ui.Hex("#007F86")
-		t.AccentHover = ui.Hex("#006D74")
-		t.AccentPressed = ui.Hex("#005C63")
-		t.AccentText = ui.Hex("#FFFFFF")
-		t.Success = ui.Hex("#237A57")
-		t.Warning = ui.Hex("#936018")
-		t.Danger = ui.Hex("#BC3549")
+		t.Background = s.Hex("#F5F7F8")
+		t.Surface = s.Hex("#FFFFFF")
+		t.SurfaceHover = s.Hex("#EAF3F3")
+		t.SurfacePressed = s.Hex("#DCECEC")
+		t.Border = s.Hex("#D5DFE3")
+		t.Text = s.Hex("#223442")
+		t.TextMuted = s.Hex("#566977")
+		t.Accent = s.Hex("#007F86")
+		t.AccentHover = s.Hex("#006D74")
+		t.AccentPressed = s.Hex("#005C63")
+		t.AccentText = s.Hex("#FFFFFF")
+		t.Success = s.Hex("#237A57")
+		t.Warning = s.Hex("#936018")
+		t.Danger = s.Hex("#BC3549")
 	}
 	t.Focus = t.Accent
 	t.Selection = t.Accent.Alpha(.24)
-	c.SetTheme(&t)
+	return &t
 }
-func panel(c *ui.Context) ui.Element {
-	return ui.Column(c).FillWidth().Padding(20).Gap(16).Background(c.Theme().Surface).Border(1, c.Theme().Border).Radius(10)
+
+func setAppTheme() {
+	c := ui.Current()
+	locale := c.Locale()
+	c.SetThemes(appTheme(ui.LightTheme(), locale), appTheme(ui.DarkTheme(), locale))
 }
-func pageContent(c *ui.Context) ui.Element {
-	return ui.Column(c).FillWidth().MaxWidth(1320).AlignSelf(ui.Center).Padding(0, 28, 28, 28)
+
+func panel() ui.Element {
+	return ui.Column().Style(s.Width(s.Fill), s.Padding(20), s.Gap(16), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(10))
 }
-func pageToolbar(c *ui.Context) ui.Element {
-	return ui.Row(c).FillWidth().MaxWidth(1320).AlignSelf(ui.Center).Padding(0, 28).Gap(12).AlignItems(ui.Center)
+func pageContent() ui.Element {
+	return ui.Column().Style(s.Width(s.Fill), s.MaxWidth(1320), s.AlignSelf(s.Center), s.Padding(0, 28, 28, 28))
 }
-func pageScroll(c *ui.Context) ui.Element {
-	return ui.Scroll(c).FillWidth().Grow(1).MinHeight(0).Label("Page content")
+func pageToolbar() ui.Element {
+	return ui.Row().Style(s.Width(s.Fill), s.MaxWidth(1320), s.AlignSelf(s.Center), s.Padding(0, 28), s.Gap(12), s.Align(s.Center))
 }
-func muted(c *ui.Context, s string) ui.Element {
-	return ui.Text(c, s).FontSize(12).TextColor(c.Theme().TextMuted)
+func pageScroll() ui.Element {
+	return ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Label("Page content")
 }
-func iconButton(c *ui.Context, icon *ui.SVG, label string) ui.Element {
-	return ui.Button(c, "").Label(label).Gap(7).Children(func() {
-		ui.Icon(c, icon).Size(16, 16)
+func muted[V ui.StringValue](v V) ui.Element {
+	return ui.Text(v).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+}
+func iconButton(icon *ui.SVG, label string) ui.Element {
+	return ui.Button("").Label(label).Style(s.Gap(7)).Children(func() {
+		ui.Icon(icon).Style(s.Width(16), s.Height(16))
 		if label != "" {
-			ui.Text(c, label)
+			ui.Text(label)
 		}
 	})
 }
 
-func busyIcon(c *ui.Context) ui.Element {
-	return ui.ButtonBase(c).Size(36, 36).Radius(6).Disabled(true).Children(func() {
-		ui.Spinner(c).Size(16, 16)
+func busyIcon() ui.Element {
+	return ui.ButtonBase().Style(s.Width(36), s.Height(36), s.Radius(6)).Disabled(true).Children(func() {
+		ui.Spinner().Style(s.Width(16), s.Height(16))
 	})
 }
 
-func textIconButton(c *ui.Context, icon *ui.SVG, label string) ui.Element {
-	b := ui.ButtonBase(c).Size(36, 36).Radius(6).Label(label).Tooltip(label).TextColor(c.Theme().TextMuted)
-	if b.Pressed() {
-		b.Background(c.Theme().SurfacePressed)
-	} else if b.Hovered() {
-		b.Background(c.Theme().SurfaceHover)
-	}
-	return b.Children(func() { ui.Icon(c, icon).Size(18, 18) })
+func textIconButton(icon *ui.SVG, label string) ui.Element {
+	b := ui.ButtonBase().Style(s.Width(36), s.Height(36), s.Radius(6), s.TextColor(s.Palette.TextMuted), s.Hover(s.Background(s.Palette.SurfaceHover)), s.Pressed(s.Background(s.Palette.SurfacePressed))).Label(label).Tooltip(label)
+	return b.Children(func() { ui.Icon(icon).Style(s.Width(18), s.Height(18)) })
 }
 
 // deleteButton marks a destructive row action with the danger color.
-func deleteButton(c *ui.Context, label string) ui.Element {
-	b := ui.ButtonBase(c).Size(36, 36).Radius(6).Label(label).Tooltip(label).TextColor(c.Theme().Danger)
-	if b.Pressed() {
-		b.Background(c.Theme().SurfacePressed)
-	} else if b.Hovered() {
-		b.Background(c.Theme().SurfaceHover)
-	}
-	return b.Children(func() { ui.Icon(c, icons["delete"]).Size(18, 18) })
+func deleteButton(label string) ui.Element {
+	b := ui.ButtonBase().Style(s.Width(36), s.Height(36), s.Radius(6), s.TextColor(s.Palette.Danger), s.Hover(s.Background(s.Palette.SurfaceHover)), s.Pressed(s.Background(s.Palette.SurfacePressed))).Label(label).Tooltip(label)
+	return b.Children(func() { ui.Icon(icons["delete"]).Style(s.Width(18), s.Height(18)) })
 }
 
-func section(c *ui.Context, icon *ui.SVG, title string) {
-	ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, icon).Size(20, 20).TextColor(c.Theme().TextMuted)
-		ui.Text(c, title).FontSize(16).FontWeight(600)
+func section(icon *ui.SVG, title string) {
+	ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+		ui.Icon(icon).Style(s.Width(20), s.Height(20), s.TextColor(s.Palette.TextMuted))
+		ui.Text(title).Style(s.FontSize(16), s.FontWeight(600))
 	})
 }
-func emptyState(c *ui.Context, icon *ui.SVG, title, description string) {
-	ui.Column(c).FillWidth().Padding(36).Gap(12).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, icon).Size(32, 32).TextColor(c.Theme().TextMuted)
-		ui.Text(c, title).FontSize(16).FontWeight(600)
-		muted(c, description).Wrap().TextAlign(ui.Center)
+func emptyState(icon *ui.SVG, title, description string) {
+	ui.Column().Style(s.Width(s.Fill), s.Padding(36), s.Gap(12), s.Align(s.Center)).Children(func() {
+		ui.Icon(icon).Style(s.Width(32), s.Height(32), s.TextColor(s.Palette.TextMuted))
+		ui.Text(title).Style(s.FontSize(16), s.FontWeight(600))
+		muted(description).Style(s.Wrap(true), s.TextAlign(s.Center))
 	})
 }
 func bytesLabel(v any) string {
@@ -159,34 +158,45 @@ func bytesLabel(v any) string {
 }
 
 type codeState struct {
-	target   *string
+	target   *ui.Signal[string]
 	source   string
 	readOnly bool
 	editor   editor.State
 }
 
-func (a *App) codeEditor(c *ui.Context, key string, value *string, language string) ui.Element {
-	return a.codeEditorWith(c, key, value, language, false)
+func (a *App) codeEditor(key string, value *ui.Signal[string], language string) ui.Element {
+	return a.codeEditorWith(key, value, language, false)
 }
 
-func (a *App) codeEditorWith(c *ui.Context, key string, value *string, language string, readOnly bool) ui.Element {
+func (a *App) codeEditorWith(key string, value *ui.Signal[string], language string, readOnly bool) ui.Element {
 	if a.code == nil {
 		a.code = map[string]*codeState{}
 	}
-	s := a.code[key]
-	if s == nil || s.target != value || s.readOnly != readOnly {
-		s = &codeState{target: value, source: *value, readOnly: readOnly, editor: editor.State{Buffer: editor.NewBuffer(*value), SoftWrap: true, TabSize: 2, NoScrollPastEnd: true, Label: language, ReadOnly: readOnly}}
-		s.editor.Buffer.SetLanguage(editor.LanguageFor("source." + language))
-		a.code[key] = s
-	} else if *value != s.source {
-		s.editor.Buffer.Reset(*value)
-		s.source = *value
+	initial := value.Peek()
+	st := a.code[key]
+	if st == nil || st.target != value || st.readOnly != readOnly {
+		st = &codeState{target: value, source: initial, readOnly: readOnly, editor: editor.State{Buffer: editor.NewBuffer(initial), SoftWrap: true, TabSize: 2, NoScrollPastEnd: true, Label: language, ReadOnly: readOnly}}
+		st.editor.Buffer.SetLanguage(editor.LanguageFor("source." + language))
+		a.code[key] = st
+	} else if initial != st.source {
+		st.source = initial
+		st.editor.Buffer.Reset(initial)
+		st.editor.Refresh()
 	}
-	c.Key(key)
-	e := editor.View(c, &s.editor).Border(1, c.Theme().Border).Radius(8)
-	if current := s.editor.Buffer.String(); current != s.source {
-		*value = current
-		s.source = current
-	}
+	e := editor.View(&st.editor).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(8))
+	ui.Watch(func() uint64 { return st.editor.Version() }, func(_, _ uint64) {
+		current := st.editor.Buffer.String()
+		if current != st.source {
+			st.source = current
+			value.Set(current)
+		}
+	})
+	ui.Watch(func() string { return value.Get() }, func(v, _ string) {
+		if v != st.source {
+			st.source = v
+			st.editor.Buffer.Reset(v)
+			st.editor.Refresh()
+		}
+	})
 	return e
 }

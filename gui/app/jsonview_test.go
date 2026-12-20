@@ -9,8 +9,8 @@ import (
 
 func TestJSONNavigationAndEdit(t *testing.T) {
 	a := testApp(t)
-	value := "{\"a\":{\"b\":1},\"list\":[{\"tag\":\"x\"},{\"tag\":\"y\"}]}"
-	view := ui.NewTester(func(c *ui.Context) { a.jsonTree(c, "t", &value, true, 400) }, 700, 400)
+	value := ui.NewSignal("{\"a\":{\"b\":1},\"list\":[{\"tag\":\"x\"},{\"tag\":\"y\"}]}")
+	view := ui.NewTester(func() { a.jsonTree("t", value, true, 400) }, 700, 400)
 	view.Frame()
 	if !view.HasText("list") {
 		t.Fatalf("root keys: %v", view.Texts())
@@ -38,7 +38,7 @@ func TestJSONNavigationAndEdit(t *testing.T) {
 	a.jsonNavs["t"].ed.Buffer.Set("{\"b\":2}")
 	view.Frame()
 	view.Frame()
-	if !strings.Contains(value, "\"b\": 2") {
-		t.Fatalf("edit not written back: %s", value)
+	if !strings.Contains(value.Peek(), "\"b\": 2") {
+		t.Fatalf("edit not written back: %s", value.Peek())
 	}
 }

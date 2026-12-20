@@ -19,6 +19,9 @@ import (
 func makeExecutable(path string) error { return os.Chmod(path, 0700) }
 
 type Snapshot struct {
+	Memory, PeakMemory                float64
+	RuleCount                         int
+	SampleTime                        time.Time
 	Config                            core.Config
 	Running                           bool
 	Logs                              string
@@ -156,10 +159,16 @@ func (m *Manager) Poll(ctx context.Context) Snapshot {
 				break
 			}
 		}
+		s.Memory, s.PeakMemory = kernelMemory(m.kernel.mark.PID)
+		s.RuleCount = m.kernel.ruleCount
+		s.SampleTime = time.Now()
+		if s.Connections == nil {
+			return s
+		}
 		upload, _ := s.Connections["uploadTotal"].(float64)
 		download, _ := s.Connections["downloadTotal"].(float64)
-		now := time.Now()
-		if !m.lastPoll.IsZero() {
+		now := s.SampleTime
+		if !m.lastPoll.IsZero() && !m.lastPoll.Before(m.kernel.startedAt) {
 			seconds := now.Sub(m.lastPoll).Seconds()
 			if seconds > 0 && upload >= m.lastUpload && download >= m.lastDownload {
 				s.UploadRate = (upload - m.lastUpload) / seconds

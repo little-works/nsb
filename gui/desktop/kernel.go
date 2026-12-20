@@ -25,6 +25,7 @@ type marker struct {
 	CreatedAt uint64 `json:"created_at"`
 }
 type Kernel struct {
+	ruleCount                    int
 	dir                          string
 	cmd                          *exec.Cmd
 	done                         chan error
@@ -108,6 +109,9 @@ func (k *Kernel) Adopt() error {
 	return nil
 }
 func (k *Kernel) readLaunch(o core.Object) error {
+	route, _ := o["route"].(core.Object)
+	rules, _ := route["rules"].([]any)
+	k.ruleCount = len(rules)
 	experimental, _ := o["experimental"].(map[string]any)
 	api, _ := experimental["clash_api"].(map[string]any)
 	address, _ := api["external_controller"].(string)

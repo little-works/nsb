@@ -32,7 +32,9 @@ func TestProxyMemberOrderAndValidity(t *testing.T) {
 		{0, true, "GROUP", []string{"z-fast", "b-unknown", "A-slow", "failed-current"}},
 		{0, false, "missing", []string{}},
 	} {
-		a.proxySort, a.proxyHideInvalid, a.proxyFilter = test.order, test.hide, test.query
+		a.proxySort.Set(test.order)
+		a.proxyHideInvalid.Set(test.hide)
+		a.proxyFilter.Set(test.query)
 		if got := a.proxyMembers(proxies, "group"); !reflect.DeepEqual(got, test.want) {
 			t.Fatalf("order=%d hide=%v query=%q: %v, want %v", test.order, test.hide, test.query, got, test.want)
 		}
@@ -43,8 +45,8 @@ func TestProxyMemberOrderAndValidity(t *testing.T) {
 }
 
 func TestTextIconButtonHover(t *testing.T) {
-	view := ui.NewTester(func(c *ui.Context) {
-		textIconButton(c, icons["speed"], "Test speed")
+	view := ui.NewTester(func() {
+		textIconButton(icons["speed"], "Test speed")
 	}, 80, 60)
 	view.Frame()
 	button, ok := view.Find("Test speed")
@@ -53,12 +55,12 @@ func TestTextIconButtonHover(t *testing.T) {
 	}
 	x, y := int(button.X+4), int(button.Y+button.H/2)
 	normal := view.Image().At(x, y)
-	view.Move(button.X+button.W/2, button.Y+button.H/2)
+	view.MoveTo(ui.Point{X: button.X + button.W/2, Y: button.Y + button.H/2})
 	view.Frame()
 	if reflect.DeepEqual(normal, view.Image().At(x, y)) {
 		t.Fatal("hover must show a background")
 	}
-	view.Move(70, 50)
+	view.MoveTo(ui.Point{X: 70, Y: 50})
 	view.Frame()
 	if !reflect.DeepEqual(normal, view.Image().At(x, y)) {
 		t.Fatal("hover background must clear on pointer exit")
@@ -159,7 +161,7 @@ func TestProxyResultsResetOnProfileOrKernelChange(t *testing.T) {
 
 func TestLocateCurrentProxyAfterFiltering(t *testing.T) {
 	a := testApp(t)
-	a.page = "proxies"
+	a.page.Set("proxies")
 	a.snapshot.Running = true
 	members := []any{}
 	proxies := core.Object{}
@@ -170,9 +172,10 @@ func TestLocateCurrentProxyAfterFiltering(t *testing.T) {
 	}
 	proxies["PROXY"] = core.Object{"type": "Selector", "now": "node-099", "all": members}
 	a.snapshot.Proxies = core.Object{"proxies": proxies}
-	a.proxyFilter = "node-000"
-	a.proxyHideInvalid = true
+	a.proxyFilter.Set("node-000")
+	a.proxyHideInvalid.Set(true)
 	a.delays["node-099"] = -1
+	a.publish()
 	view := ui.NewTester(a.View, 960, 700)
 	view.Frame()
 	if _, ok := view.Find("定位当前"); ok {
@@ -189,10 +192,10 @@ func TestLocateCurrentProxyAfterFiltering(t *testing.T) {
 	if !ok || selected.Y < viewport.Y || selected.Y+selected.H > viewport.Y+viewport.H {
 		t.Fatalf("selected node did not scroll into view: %+v in %+v", selected, viewport)
 	}
-	if a.proxyFilter != "" || !a.proxyHideInvalid {
+	if a.proxyFilter.Peek() != "" || !a.proxyHideInvalid.Peek() {
 		t.Fatal("locate must clear search and preserve validity filtering")
 	}
-	view.Scroll(viewport.X+20, viewport.Y+20, 0, -500)
+	view.Scroll(ui.Point{X: viewport.X + 20, Y: viewport.Y + 20}, 0, -500)
 	view.Frame()
 	selected, _ = view.Find("node-099")
 	if selected.Y < viewport.Y+viewport.H {
@@ -202,7 +205,7 @@ func TestLocateCurrentProxyAfterFiltering(t *testing.T) {
 
 func TestProxyGroupNavigation(t *testing.T) {
 	a := testApp(t)
-	a.page = "proxies"
+	a.page.Set("proxies")
 	a.snapshot.Running = true
 	proxies := core.Object{}
 	members := []any{}
@@ -215,13 +218,16 @@ func TestProxyGroupNavigation(t *testing.T) {
 	proxies["Z group"] = core.Object{"type": "Selector", "now": "last node", "all": []any{"last node"}}
 	proxies["last node"] = core.Object{"type": "Shadowsocks"}
 	a.snapshot.Proxies = core.Object{"proxies": proxies}
+	a.publish()
 	view := ui.NewTester(a.View, 960, 700)
+	view.Frame()
 	view.Frame()
 	click(t, view, "组导航")
 	view.Key(0, ui.KeyEnd)
 	view.Key(0, ui.KeyEnter)
 	view.Frame()
-	if a.proxyGroup != "Z group" {
+	view.Frame()
+	if a.proxyGroup.Peek() != "Z group" {
 		t.Fatal("group selector did not update navigation")
 	}
 	viewport, _ := view.Find("代理分组")
@@ -233,13 +239,16 @@ func TestProxyGroupNavigation(t *testing.T) {
 
 func TestSingleProxyTestOnlyDisablesItsOwnButton(t *testing.T) {
 	a := testApp(t)
+	a.page.Set("proxies")
 	a.snapshot.Running = true
 	a.snapshot.Proxies = core.Object{"proxies": core.Object{
 		"PROXY": core.Object{"type": "Selector", "now": "first", "all": []any{"first", "second"}},
 		"first": core.Object{"type": "Shadowsocks"}, "second": core.Object{"type": "Shadowsocks"},
 	}}
 	a.proxyTesting["first"] = true
+	a.publish()
 	view := ui.NewTester(a.View, 960, 700)
+	view.Frame()
 	view.Frame()
 	foundSecond := false
 	for range 30 {
@@ -259,6 +268,7 @@ func TestSingleProxyTestOnlyDisablesItsOwnButton(t *testing.T) {
 
 func TestGroupTestOnlyDisablesItsOwnButton(t *testing.T) {
 	a := testApp(t)
+	a.page.Set("proxies")
 	a.snapshot.Running = true
 	a.snapshot.Proxies = core.Object{"proxies": core.Object{
 		"A group": core.Object{"type": "Selector", "now": "first", "all": []any{"first"}},
@@ -267,7 +277,9 @@ func TestGroupTestOnlyDisablesItsOwnButton(t *testing.T) {
 		"second":  core.Object{"type": "Shadowsocks"},
 	}}
 	a.proxyGroupTesting["A group"] = true
+	a.publish()
 	view := ui.NewTester(a.View, 960, 700)
+	view.Frame()
 	view.Frame()
 	foundGroup, foundNode := false, false
 	for range 40 {
@@ -290,12 +302,14 @@ func TestGroupTestOnlyDisablesItsOwnButton(t *testing.T) {
 
 func TestProxyToolsFitNarrowWindow(t *testing.T) {
 	a := testApp(t)
-	a.page = "proxies"
+	a.page.Set("proxies")
 	a.snapshot.Running = true
 	a.snapshot.Proxies = core.Object{"proxies": core.Object{"PROXY": core.Object{"type": "Selector", "now": "node", "all": []any{"node"}}, "node": core.Object{"type": "Shadowsocks"}}}
+	a.publish()
 	view := ui.NewTester(a.View, 960, 650)
 	for _, language := range []string{"zh-CN", "en-US"} {
-		a.language = language
+		a.setLanguage(language)
+		view.SetLocale(language)
 		for _, testing := range []bool{false, true} {
 			if testing {
 				a.proxyTestCancel = func() {}
@@ -303,6 +317,7 @@ func TestProxyToolsFitNarrowWindow(t *testing.T) {
 			} else {
 				a.proxyTestCancel = nil
 			}
+			a.bumpWork()
 			view.Frame()
 			view.Frame()
 			search, _ := view.Find(a.t("Search nodes or groups…", "搜索节点或代理组…"))

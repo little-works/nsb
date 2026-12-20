@@ -4,10 +4,10 @@ go 1.27.3
 
 require (
 	github.com/MoeForge/moejs v0.1.1
-	github.com/egoist/mygo v0.11.1
+	github.com/egoist/mygo v1.0.0-beta.14
 	github.com/robfig/cron/v3 v3.0.1
 	github.com/tidwall/jsonc v0.3.3
-	golang.org/x/sys v0.49.0
+	golang.org/x/sys v0.50.0
 	gopkg.in/yaml.v3 v3.0.1
 )
 

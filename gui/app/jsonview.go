@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/tidwall/jsonc"
@@ -14,13 +15,15 @@ import (
 var jsonSectionOrder = []string{"log", "dns", "ntp", "inbounds", "endpoints", "outbounds", "route", "services", "experimental"}
 
 type jsonNavState struct {
-	target *string
+	target *ui.Signal[string]
 	source string
 	root   any
 	path   []any
 	err    string
 	last   string
 	ed     editor.State
+	rev    *ui.Signal[int]
+	errSig *ui.Signal[string]
 }
 
 type jsonNode struct {
@@ -30,7 +33,7 @@ type jsonNode struct {
 
 // jsonTree renders a JSON document as a key list on the left and the selected
 // node on the right. Editing a node writes the formatted document back.
-func (a *App) jsonTree(c *ui.Context, key string, target *string, editable bool, height int) ui.Element {
+func (a *App) jsonTree(key string, target *ui.Signal[string], editable bool, height int) ui.Element {
 	if a.jsonNavs == nil {
 		a.jsonNavs = map[string]*jsonNavState{}
 	}
@@ -40,86 +43,122 @@ func (a *App) jsonTree(c *ui.Context, key string, target *string, editable bool,
 		st.ed = editor.State{SoftWrap: true, TabSize: 2, NoScrollPastEnd: true, Label: "json"}
 		st.ed.Buffer = editor.NewBuffer("")
 		st.ed.Buffer.SetLanguage(editor.LanguageFor("source.json"))
+		st.loadPlain(target.Peek())
+		st.ed.ReadOnly = !editable
+		st.rev = ui.NewSignal(0)
+		st.errSig = ui.NewSignal(st.err)
 		a.jsonNavs[key] = st
-		st.load(*target)
-	} else if *target != st.source {
-		st.load(*target)
+	} else if st.ed.ReadOnly != !editable {
+		st.ed.ReadOnly = !editable
+		st.ed.Refresh()
 	}
-	st.ed.ReadOnly = !editable
 
 	selectPath := func(path []any) {
 		st.path = path
 		st.err = ""
 		st.last = prettyJSON(valueAt(st.root, path))
 		st.ed.Buffer.Reset(st.last)
+		st.errSig.Set("")
+		st.rev.Set(st.rev.Peek() + 1)
 	}
 
-	row := ui.Row(c).FillWidth().Border(1, c.Theme().Border).Radius(8)
+	rowStyle := []s.Attr{s.Width(s.Fill), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(8)}
 	if height > 0 {
-		row.Height(float32(height))
+		rowStyle = append(rowStyle, s.Height(float32(height)))
 	} else {
-		row.Fill()
+		rowStyle = append(rowStyle, s.Height(s.Fill))
 	}
+	row := ui.Row().Style(rowStyle...)
 	row.Children(func() {
-		ui.Column(c).Width(200).FillHeight().Background(c.Theme().Background).BorderWidth(0, 1, 0, 0).BorderColor(c.Theme().Border).Children(func() {
-			ui.Scroll(c).FillWidth().Grow(1).MinHeight(0).Label("JSON keys").Children(func() {
-				ui.Column(c).FillWidth().Padding(6).Gap(2).Children(func() {
-					if len(st.path) > 0 {
-						navItem(c, a.t("Root", "根"), len(st.path) == 0, func() { selectPath(nil) })
-					}
-					for _, n := range st.nodes() {
-						n := n
-						selected := samePath(n.path, st.path)
-						navItem(c, n.label, selected, func() { selectPath(n.path) })
-					}
+		ui.Column().Style(s.Width(200), s.Height(s.Fill), s.Background(s.Palette.Background), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 1, 0, 0)).Children(func() {
+			ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Label("JSON keys").Children(func() {
+				ui.Dynamic(func() {
+					st.rev.Get()
+					ui.Column().Style(s.Width(s.Fill), s.Padding(6), s.Gap(2)).Children(func() {
+						if len(st.path) > 0 {
+							navItem(a.t("Root", "根"), false, func() { selectPath(nil) })
+						}
+						for _, n := range st.nodes() {
+							n := n
+							selected := samePath(n.path, st.path)
+							navItem(n.label, selected, func() { selectPath(n.path) })
+						}
+					})
 				})
 			})
 		})
-		ui.Column(c).Grow(1).MinWidth(0).FillHeight().Children(func() {
-			ui.Row(c).FillWidth().Height(34).Padding(4, 10).Gap(2).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(c.Theme().Border).Children(func() {
-				crumb(c, a.t("Root", "根"), func() { selectPath(nil) })
-				for i := range st.path {
-					shown := st.path[:i+1]
-					label := st.labelFor(shown)
-					prefix := append([]any{}, shown...)
-					ui.Text(c, "/").FontSize(12).TextColor(c.Theme().TextMuted)
-					crumb(c, label, func() { selectPath(prefix) })
-				}
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
+			ui.Dynamic(func() {
+				st.rev.Get()
+				ui.Row().Style(s.Width(s.Fill), s.Height(34), s.Padding(4, 10), s.Gap(2), s.Align(s.Center), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
+					crumb(a.t("Root", "根"), func() { selectPath(nil) })
+					for i := range st.path {
+						shown := st.path[:i+1]
+						label := st.labelFor(shown)
+						prefix := append([]any{}, shown...)
+						ui.Text("/").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+						crumb(label, func() { selectPath(prefix) })
+					}
+				})
 			})
 			// The strip stays mounted so a parse error never shifts or remounts the editor.
-			ui.Row(c).FillWidth().Height(22).Padding(0, 10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, st.err).FontSize(12).TextColor(c.Theme().Danger).SingleLine()
+			ui.Row().Style(s.Width(s.Fill), s.Height(22), s.Padding(0, 10), s.Align(s.Center)).Children(func() {
+				ui.Text(st.errSig).Style(s.FontSize(12), s.TextColor(s.Palette.Danger), s.SingleLine(true))
 			})
-			editor.View(c, &st.ed).Fill()
+			editor.View(&st.ed).Style(s.Width(s.Fill), s.Height(s.Fill))
 		})
 	})
-	if editable {
+	ui.Watch(func() uint64 { return st.ed.Version() }, func(_, _ uint64) {
+		if !editable {
+			st.last = st.ed.Buffer.String()
+			return
+		}
 		value := st.ed.Buffer.String()
-		if value != st.last {
-			st.last = value
-			var v any
-			if err := json.Unmarshal(jsonc.ToJSON([]byte(value)), &v); err != nil {
-				st.err = err.Error()
+		if value == st.last {
+			return
+		}
+		st.last = value
+		var v any
+		if err := json.Unmarshal(jsonc.ToJSON([]byte(value)), &v); err != nil {
+			st.err = err.Error()
+		} else {
+			st.err = ""
+			if st.root == nil || len(st.path) == 0 {
+				st.root = v
 			} else {
-				st.err = ""
-				if st.root == nil || len(st.path) == 0 {
-					st.root = v
-				} else {
-					st.root = setAt(st.root, st.path, v)
-				}
-				if b, err := json.MarshalIndent(st.root, "", "  "); err == nil {
-					st.source = string(b)
-					*target = st.source
-				}
+				st.root = setAt(st.root, st.path, v)
+			}
+			if b, err := json.MarshalIndent(st.root, "", "  "); err == nil {
+				st.source = string(b)
+				target.Set(st.source)
 			}
 		}
-	} else {
-		st.last = st.ed.Buffer.String()
-	}
+		st.errSig.Set(st.err)
+		st.rev.Set(st.rev.Peek() + 1)
+	})
+	ui.Watch(func() string { return target.Get() }, func(v, _ string) {
+		if v == st.source {
+			return
+		}
+		st.source = v
+		st.path = nil
+		st.err = ""
+		st.last = v
+		st.ed.Buffer.Reset(v)
+		var parsed any
+		if err := json.Unmarshal(jsonc.ToJSON([]byte(v)), &parsed); err != nil {
+			st.root = nil
+			st.err = err.Error()
+		} else {
+			st.root = parsed
+		}
+		st.errSig.Set(st.err)
+		st.rev.Set(st.rev.Peek() + 1)
+	})
 	return row
 }
 
-func (s *jsonNavState) load(text string) {
+func (s *jsonNavState) loadPlain(text string) {
 	s.source = text
 	s.path = nil
 	s.err = ""
@@ -244,26 +283,25 @@ func samePath(a, b []any) bool {
 	return true
 }
 
-func navItem(c *ui.Context, label string, selected bool, onClick func()) {
-	b := ui.ButtonBase(c).FillWidth().Height(30).Radius(6).Padding(4, 8).Label(label).Tooltip(label)
+func navItem(label string, selected bool, onClick func()) {
+	base := []s.Attr{s.Width(s.Fill), s.Height(30), s.Radius(6), s.Padding(4, 8), s.Hover(s.Background(s.Palette.SurfaceHover))}
 	if selected {
-		b.Background(c.Theme().SurfacePressed)
-	} else if b.Hovered() {
-		b.Background(c.Theme().SurfaceHover)
+		base = append(base, s.Background(s.Palette.SurfacePressed))
 	}
+	b := ui.ButtonBase().Style(base...).Label(label).Tooltip(label)
 	b.Children(func() {
-		color := c.Theme().Text
+		color := s.Palette.Text
 		if selected {
-			color = c.Theme().Accent
+			color = s.Palette.Accent
 		}
-		ui.Text(c, label).FontSize(13).SingleLine().TextColor(color).FillWidth().TextAlign(ui.Start)
+		ui.Text(label).Style(s.FontSize(13), s.SingleLine(true), s.TextColor(color), s.Width(s.Fill), s.TextAlign(s.Start))
 	})
 	b.OnClick(onClick)
 }
 
-func crumb(c *ui.Context, label string, onClick func()) {
-	ui.ButtonBase(c).Height(24).Radius(4).Padding(2, 4).Label(label).Children(func() {
-		ui.Text(c, label).FontSize(12).TextColor(c.Theme().Accent).SingleLine()
+func crumb(label string, onClick func()) {
+	ui.ButtonBase().Style(s.Height(24), s.Radius(4), s.Padding(2, 4)).Label(label).Children(func() {
+		ui.Text(label).Style(s.FontSize(12), s.TextColor(s.Palette.Accent), s.SingleLine(true))
 	}).OnClick(onClick)
 }
 

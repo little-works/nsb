@@ -2,7 +2,7 @@
 
 ## 架构与优先级
 
-- 桌面端使用 Go / MyGo native desktop，MyGo 锁定 v0.11.1，Go 最低版本为 1.27.3。
+- 桌面端使用 Go / MyGo native desktop，MyGo 锁定 v1.0.0-beta.14，Go 最低版本为 1.27.3。
 - 项目按 `gui/core/server` 分层：`gui/app` 实现原生页面，`gui/desktop` 管理内核与桌面服务，`core` 负责订阅解析、组合及存储；`server` 是独立 HTTP 服务入口，目前提供健康检查骨架，职责定位为云端组合订阅计算。
 - Desktop 直接调用本地服务，通过 HTTP client 访问 sing-box Clash API。
 - 当前处于复刻阶段，聚焦 Windows、页面还原和主要功能。优先 MyGo 自带组件，保持清晰、精简的代码结构；验证范围与改动匹配。
@@ -25,6 +25,7 @@
 - 视觉规范见 `DESIGN.md`：青灰网络控制台，当前链路与主要操作使用青色强调，浅深主题共享语义角色。
 - 中文使用 Microsoft YaHei UI，英文使用 Segoe UI；页面标题 22px/600，正文 14px，次级文字 12px。页面标题直接连接工具栏与内容。
 - 图标在 `gui/app/style.go` 统一维护：24px SVG 网格、1.8 描边、圆角端点；优先 MyGo 组件，应用 Logo 保持现有资源。
+- 左侧首项「概览」为默认首页。每 2 秒采集内核累计流量、活动连接和速率，保留最近 60 秒趋势。流量与内存使用 MyGo chart 单调插值曲线，缺失采样处断开。Windows 展示 sing-box 进程工作集和峰值，路由规则数取自启动配置的 route.rules。
 - 导航宽 232px、项目高 42px，面板圆角 10px、控件和节点圆角 6px；片段使用单行紧凑布局，当前方案和节点带强调边框。
 
 - 左侧 Sidebar；常规内容区居中，最大宽度 1320px，左右内边距 28px。搜索框限制宽度。
@@ -48,7 +49,7 @@
 
 ## 验证与打包
 
-- 使用稳定的 MyGo keys，Element 生命周期限定于当前 build，持久状态保存数据、控件状态或 Handle；后台结果通过 Window.Update 发布。
+- MyGo 视图在挂载时构建，使用 Signal 驱动更新，动态列表使用稳定的键，Element 生命周期限定于挂载期间；后台结果通过 Window.Update 发布。
 - 按改动运行针对性检查，原生 UI 检查包括相关 GUI 测试及 `go tool mygo vet .`。
 - Windows 打包：`go tool mygo build -platform windows/amd64 -o dist/<名称> .`。
 - 产物位于 `dist/<名称>/windows-amd64/`，包含 `NSB.exe` 和 `nsb-setup-<版本>-amd64.exe`，沿用 MyGo 默认命名。每次试用打包使用新目录，保持用户当前实例运行；切换单实例程序前由用户从托盘退出旧实例。

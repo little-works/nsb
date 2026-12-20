@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -21,28 +22,40 @@ func (a *App) updateSnapshot(s desktop.Snapshot) {
 		a.stopProxyTests()
 		clear(a.delays)
 	}
+	a.recordTraffic(s)
 	a.snapshot = s
+	a.publish()
+}
+
+func (a *App) ensureProxyGroup() {
+	proxies := object(a.snapshot.Proxies["proxies"])
+	groups := a.proxyGroups(proxies)
+	if cur := a.proxyGroup.Peek(); !slices.Contains(groups, cur) && len(groups) > 0 {
+		a.proxyGroup.Set(groups[0])
+	}
 }
 
 func (a *App) proxyMembers(proxies map[string]any, group string) []string {
 	g := object(proxies[group])
-	query := strings.ToLower(strings.TrimSpace(a.proxyFilter))
+	query := strings.ToLower(strings.TrimSpace(a.proxyFilter.Peek()))
+	hideInvalid := a.proxyHideInvalid.Peek()
+	sortOrder := a.proxySort.Peek()
 	members := []string{}
 	for _, v := range array(g["all"]) {
 		name := text(v)
 		if query != "" && !strings.Contains(strings.ToLower(group+" "+name), query) {
 			continue
 		}
-		if a.proxyHideInvalid && a.delays[name] < 0 && name != text(g["now"]) {
+		if hideInvalid && a.delays[name] < 0 && name != text(g["now"]) {
 			continue
 		}
 		members = append(members, name)
 	}
 	sort.SliceStable(members, func(i, j int) bool {
-		if a.proxySort == 1 {
+		if sortOrder == 1 {
 			return strings.ToLower(members[i]) < strings.ToLower(members[j])
 		}
-		if a.proxySort == 2 {
+		if sortOrder == 2 {
 			left, right := a.delays[members[i]], a.delays[members[j]]
 			if (left > 0) != (right > 0) {
 				return left > 0
@@ -93,6 +106,7 @@ func (a *App) stopProxyTests() {
 	clear(a.proxyGroupTesting)
 	a.proxyTestID++
 	clear(a.proxyTesting)
+	a.bumpWork()
 }
 
 func (a *App) testProxy(node string) {
@@ -102,6 +116,7 @@ func (a *App) testProxy(node string) {
 	ctx, cancel := context.WithCancel(a.ctx)
 	a.proxySingleCancel[node] = cancel
 	a.proxyTesting[node] = true
+	a.bumpWork()
 	a.workers.Go(func() {
 		delay, err := a.manager.Latency(ctx, node)
 		a.window.Update(func() {
@@ -115,6 +130,7 @@ func (a *App) testProxy(node string) {
 				delay = -1
 			}
 			a.delays[node] = delay
+			a.bumpWork()
 		})
 	})
 }
@@ -126,6 +142,7 @@ func (a *App) testGroup(group string, nodes []string) {
 	ctx, cancel := context.WithCancel(a.ctx)
 	a.proxyGroupCancel[group] = cancel
 	a.proxyGroupTesting[group] = true
+	a.bumpWork()
 	profileID := ""
 	if a.snapshot.Config.CurrentProfileID != nil {
 		profileID = *a.snapshot.Config.CurrentProfileID
@@ -144,10 +161,12 @@ func (a *App) testGroup(group string, nodes []string) {
 				currentID = *a.snapshot.Config.CurrentProfileID
 			}
 			if currentID != profileID || !a.snapshot.Running {
+				a.bumpWork()
 				return
 			}
 			if err != nil {
-				a.status = err.Error()
+				a.status.Set(err.Error())
+				a.bumpWork()
 				return
 			}
 			proxies := object(a.snapshot.Proxies["proxies"])
@@ -164,6 +183,7 @@ func (a *App) testGroup(group string, nodes []string) {
 				}
 				a.delays[node] = delay
 			}
+			a.bumpWork()
 		})
 	})
 }
@@ -194,6 +214,7 @@ func (a *App) testProxies(nodes []string) {
 		profileID = *profile
 	}
 	a.proxyTestDone, a.proxyTestTotal = 0, len(unique)
+	a.bumpWork()
 	a.workers.Go(func() {
 		defer cancel()
 		measureProxies(ctx, unique, a.manager.Latency, func(node string, delay int) {
@@ -215,6 +236,7 @@ func (a *App) testProxies(nodes []string) {
 				if a.proxyTestDone == a.proxyTestTotal {
 					a.proxyTestCancel = nil
 				}
+				a.bumpWork()
 			})
 		})
 	})
