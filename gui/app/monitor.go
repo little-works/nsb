@@ -68,14 +68,8 @@ func (a *App) proxiesView() {
 				ui.Checkbox(a.proxyHideInvalid, a.t("Hide failed", "隐藏无效节点"))
 			})
 		})
-		ui.Dynamic(func() {
-			snap := a.proxySnap.Get()
-			a.workRev.Get()
-			a.proxyFilter.Get()
-			a.proxySort.Get()
-			a.proxyHideInvalid.Get()
-			proxies := object(snap.Proxies["proxies"])
-			if !snap.Running {
+		ui.DynamicOn(func() bool { return a.proxySnap.Get().Running }, func(running bool) {
+			if !running {
 				pageContent().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
 					panel().Style(s.Grow(1), s.Justify(s.Center)).Children(func() {
 						emptyState(icons["proxies"], a.t("Ready when you are", "准备连接网络"), a.t("Select a profile, then click Restart kernel in the sidebar.", "在「方案」中选择配置，然后点击左下角的「重启内核」。"))
@@ -83,107 +77,115 @@ func (a *App) proxiesView() {
 				})
 				return
 			}
-			width := ui.Current().Size().Get().Width
-			columns := proxyColumns(min(width, 1320))
-			shown := 0
 			pageScroll().Style(s.Grow(1), s.Width(s.Fill)).Label(a.t("Proxy groups", "代理分组")).Children(func() {
-				pageContent().Style(s.Gap(12)).Children(func() {
-					for _, name := range a.proxyGroups(proxies) {
-						name := name
-						group := object(proxies[name])
-						all := array(group["all"])
-						members := a.proxyMembers(proxies, name)
-						if len(members) == 0 && (len(all) > 0 || strings.TrimSpace(a.proxyFilter.Peek()) != "") {
-							continue
-						}
-						shown++
-						panel().Children(func() {
-							header := ui.Row().Style(s.Gap(10), s.Align(s.Center))
-							if a.proxyJumpGroup == name && a.proxyJumpNode == "" {
-								header.ScrollIntoView(ui.ScrollIntoViewOptions{})
-								a.proxyJumpGroup = ""
+				ui.Dynamic(func() {
+					snap := a.proxySnap.Get()
+					a.workRev.Get()
+					a.proxyFilter.Get()
+					a.proxySort.Get()
+					a.proxyHideInvalid.Get()
+					proxies := object(snap.Proxies["proxies"])
+					width := ui.Current().Size().Get().Width
+					columns := proxyColumns(min(width, 1320))
+					shown := 0
+					pageContent().Style(s.Gap(12)).Children(func() {
+						for _, name := range a.proxyGroups(proxies) {
+							name := name
+							group := object(proxies[name])
+							all := array(group["all"])
+							members := a.proxyMembers(proxies, name)
+							if len(members) == 0 && (len(all) > 0 || strings.TrimSpace(a.proxyFilter.Peek()) != "") {
+								continue
 							}
-							header.Children(func() {
-								ui.Icon(icons["connections"]).Style(s.Width(20), s.Height(20), s.TextColor(s.Palette.TextMuted))
-								ui.Text(name).Style(s.FontSize(16), s.FontWeight(600))
-								count := fmt.Sprint(len(all))
-								if len(members) != len(all) {
-									count = fmt.Sprintf("%d / %d", len(members), len(all))
+							shown++
+							panel().Children(func() {
+								header := ui.Row().Style(s.Gap(10), s.Align(s.Center))
+								if a.proxyJumpGroup == name && a.proxyJumpNode == "" {
+									header.ScrollIntoView(ui.ScrollIntoViewOptions{})
+									a.proxyJumpGroup = ""
 								}
-								ui.Badge(count)
-								ui.Spacer()
-								textIconButton(icons["locate"], a.t("Locate current in ", "定位当前：")+name).Disabled(text(group["now"]) == "").OnClick(func() {
-									a.proxyFilter.Set("")
-									a.proxyJumpGroup, a.proxyJumpNode = name, text(group["now"])
-									a.bumpWork()
-								})
-								textIconButton(icons["speed"], a.t("Test group ", "组测速：")+name).Disabled(a.proxyGroupTesting[name] || len(all) == 0).OnClick(func() {
-									nodes := []string{}
-									for _, node := range all {
-										nodes = append(nodes, text(node))
+								header.Children(func() {
+									ui.Icon(icons["connections"]).Style(s.Width(20), s.Height(20), s.TextColor(s.Palette.TextMuted))
+									ui.Text(name).Style(s.FontSize(16), s.FontWeight(600))
+									count := fmt.Sprint(len(all))
+									if len(members) != len(all) {
+										count = fmt.Sprintf("%d / %d", len(members), len(all))
 									}
-									a.testGroup(name, nodes)
-								})
-								if a.proxyGroupTesting[name] {
-									muted(a.t("Testing…", "测速中…"))
-								}
-							})
-							if len(all) == 0 {
-								muted(a.t("No available nodes in this group.", "此分组暂无可用节点。"))
-							}
-							ui.Box().Style(s.Columns(s.Repeat(columns, s.Fr(1))), s.Gap(10)).Children(func() {
-								for _, node := range members {
-									node := node
-									selected := text(group["now"]) == node
-									bg, border := s.Palette.Surface, s.Palette.Border
-									if selected {
-										bg = s.Palette.SurfacePressed
-										border = s.Palette.Accent
-									}
-									card := ui.ButtonBase().Style(s.Height(76), s.Padding(12, 14), s.Radius(6), s.BorderWidth(1), s.BorderColor(border), s.Background(bg)).Label(node).OnClick(func() {
-										if text(group["type"]) == "Selector" {
-											a.run(func() (string, error) { return "", a.manager.SelectProxy(a.ctx, name, node) }, nil)
-										}
+									ui.Badge(count)
+									ui.Spacer()
+									textIconButton(icons["locate"], a.t("Locate current in ", "定位当前：")+name).Disabled(text(group["now"]) == "").OnClick(func() {
+										a.proxyFilter.Set("")
+										a.proxyJumpGroup, a.proxyJumpNode = name, text(group["now"])
+										a.bumpWork()
 									})
-									if a.proxyJumpGroup == name && a.proxyJumpNode == node {
-										card.ScrollIntoView(ui.ScrollIntoViewOptions{})
-										a.proxyJumpGroup, a.proxyJumpNode = "", ""
+									textIconButton(icons["speed"], a.t("Test group ", "组测速：")+name).Disabled(a.proxyGroupTesting[name] || len(all) == 0).OnClick(func() {
+										nodes := []string{}
+										for _, node := range all {
+											nodes = append(nodes, text(node))
+										}
+										a.testGroup(name, nodes)
+									})
+									if a.proxyGroupTesting[name] {
+										muted(a.t("Testing…", "测速中…"))
 									}
-									card.Children(func() {
-										ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-											ui.Row().Style(s.Gap(8)).Children(func() {
-												ui.Text(node).Style(s.FontWeight(600), s.Grow(1), s.SingleLine(true))
-												if selected {
-													ui.Icon(icons["check"]).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.Accent))
-												}
-											})
-											ui.Row().Style(s.Gap(8)).Children(func() {
-												kind := text(object(proxies[node])["type"])
-												if kind == "" {
-													kind = a.t("Proxy", "代理节点")
-												}
-												muted(kind).Style(s.Grow(1))
-												delay, tested := a.delays[node]
-												if a.proxyTesting[node] {
-													muted(a.t("Testing…", "测速中…"))
-												} else if tested {
-													if delay > 0 {
-														ui.Textf("%d ms", delay).Style(s.FontSize(12), s.TextColor(s.Palette.Success))
-													} else {
-														ui.Text(a.t("Failed", "失败")).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+								})
+								if len(all) == 0 {
+									muted(a.t("No available nodes in this group.", "此分组暂无可用节点。"))
+								}
+								ui.Box().Style(s.Columns(s.Repeat(columns, s.Fr(1))), s.Gap(10)).Children(func() {
+									for _, node := range members {
+										node := node
+										selected := text(group["now"]) == node
+										bg, border := s.Palette.Surface, s.Palette.Border
+										if selected {
+											bg = s.Palette.SurfacePressed
+											border = s.Palette.Accent
+										}
+										card := ui.ButtonBase().Style(s.Height(76), s.Padding(12, 14), s.Radius(6), s.BorderWidth(1), s.BorderColor(border), s.Background(bg)).Label(node).OnClick(func() {
+											if text(group["type"]) == "Selector" {
+												a.run(func() (string, error) { return "", a.manager.SelectProxy(a.ctx, name, node) }, nil)
+											}
+										})
+										if a.proxyJumpGroup == name && a.proxyJumpNode == node {
+											card.ScrollIntoView(ui.ScrollIntoViewOptions{})
+											a.proxyJumpGroup, a.proxyJumpNode = "", ""
+										}
+										card.Children(func() {
+											ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+												ui.Row().Style(s.Gap(8)).Children(func() {
+													ui.Text(node).Style(s.FontWeight(600), s.Grow(1), s.SingleLine(true))
+													if selected {
+														ui.Icon(icons["check"]).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.Accent))
 													}
-												}
-												textIconButton(icons["speed"], a.t("Test ", "测速：")+node).Style(s.Width(24), s.Height(24)).Disabled(a.proxyTesting[node]).OnClick(func() { a.testProxy(node) })
+												})
+												ui.Row().Style(s.Gap(8)).Children(func() {
+													kind := text(object(proxies[node])["type"])
+													if kind == "" {
+														kind = a.t("Proxy", "代理节点")
+													}
+													muted(kind).Style(s.Grow(1))
+													delay, tested := a.delays[node]
+													if a.proxyTesting[node] {
+														muted(a.t("Testing…", "测速中…"))
+													} else if tested {
+														if delay > 0 {
+															ui.Textf("%d ms", delay).Style(s.FontSize(12), s.TextColor(s.Palette.Success))
+														} else {
+															ui.Text(a.t("Failed", "失败")).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+														}
+													}
+													textIconButton(icons["speed"], a.t("Test ", "测速：")+node).Style(s.Width(24), s.Height(24)).Disabled(a.proxyTesting[node]).OnClick(func() { a.testProxy(node) })
+												})
 											})
 										})
-									})
-								}
+									}
+								})
 							})
-						})
-					}
-					if shown == 0 {
-						emptyState(icons["proxies"], a.t("No matching nodes", "没有匹配的节点"), a.t("Try another search or update your subscription.", "试试其他关键词，或更新你的方案。"))
-					}
+						}
+						if shown == 0 {
+							emptyState(icons["proxies"], a.t("No matching nodes", "没有匹配的节点"), a.t("Try another search or update your subscription.", "试试其他关键词，或更新你的方案。"))
+						}
+					})
 				})
 			})
 		})

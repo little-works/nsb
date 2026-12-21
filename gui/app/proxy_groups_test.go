@@ -195,6 +195,22 @@ func TestLocateCurrentProxyAfterFiltering(t *testing.T) {
 	if a.proxyFilter.Peek() != "" || !a.proxyHideInvalid.Peek() {
 		t.Fatal("locate must clear search and preserve validity filtering")
 	}
+	before, _ := view.Find("node-098")
+	checkPosition := func(action string) {
+		view.Frame()
+		after, ok := view.Find("node-098")
+		if !ok || after.Y != before.Y {
+			t.Fatalf("%s moved node from %v to %v", action, before.Y, after.Y)
+		}
+	}
+	a.proxyTesting["node-098"] = true
+	a.bumpWork()
+	checkPosition("starting delay test")
+	a.delays["node-099"] = 42
+	snap := a.proxySnap.Peek()
+	snap.Proxies = core.Object{"proxies": core.Object{"PROXY": core.Object{"type": "Selector", "now": "node-098", "all": members}}}
+	a.proxySnap.Set(snap)
+	checkPosition("switching proxy")
 	view.Scroll(ui.Point{X: viewport.X + 20, Y: viewport.Y + 20}, 0, -500)
 	view.Frame()
 	selected, _ = view.Find("node-099")
