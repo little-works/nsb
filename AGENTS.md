@@ -5,5 +5,5 @@
 - 开始工作前阅读 [.agents/memory.md](.agents/memory.md)，其中记录当前架构和产品规范；完成重要改动后同步更新。
 - 本项目使用 Go / MyGo 原生桌面，维护时应用 `mygo-maintenance` skill，优先使用 MyGo 自带组件。
 - 当前以 Windows 复刻和使用体验为主，保持 `gui/core/server` 分层，优先完成主要功能和页面体验。
-- 提交使用 `dev-go` 分支，提交范围限定为本次任务相关文件；是否 amend 按用户当次指令执行。
+- 提交使用 `dev` 分支，提交范围限定为本次任务相关文件；是否 amend 按用户当次指令执行。
 - 保持用户运行中的程序，打包使用新的 `dist/<名称>` 目录。
