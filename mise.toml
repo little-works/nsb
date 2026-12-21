@@ -2,7 +2,7 @@
 GOPROXY = "https://goproxy.cn,direct"
 
 [tools]
-go = "1.27.3"
+go = "latest"
 
 [tasks.dev]
 run = "go tool mygo dev ."
